@@ -20,8 +20,8 @@ Details:
       - demand-matched capture (raw view): the upstream caps its capture rate at about
         the hub's fetch rate, and lifts the cap while someone streams from it directly;
       - the fast view (the fixture's default) through the hub: the hub's frames are the
-        upstream's JPEGs, byte for byte, read from one stream; view and fast_fps reach
-        the upstream; locate and the raw download still work, with full-size frames.
+        upstream's JPEGs, byte for byte, read from one stream; view, fast_fps and
+        lens_shading reach the upstream; locate and the raw download still work, with full-size frames.
 """
 
 import time
@@ -191,11 +191,12 @@ def test_fast_view_through_hub(chain, monkeypatch):
     made = []                                                  # every JPEG the upstream makes
     real = src._jpeg
     monkeypatch.setattr(src, "_jpeg", lambda img: made.append(real(img)) or made[-1])
-    client.set(fast_fps=20)
+    client.set(fast_fps=20, lens_shading="stock")
     deadline = time.monotonic() + 5
     while up.settings.fast_fps != 20 and time.monotonic() < deadline:
         time.sleep(0.05)
     assert up.settings.view == "fast" and up.settings.fast_fps == 20
+    assert up.settings.lens_shading == "stock"
     f = hub.wait_next(-1, 10, kind="jpeg")
     assert f.jpeg[:2] == b"\xff\xd8" and not f.has_image
     assert hub.source._stream is not None                      # one open stream, not polling

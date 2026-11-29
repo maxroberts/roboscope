@@ -128,7 +128,8 @@ with connect() as cam:                     # the hub: direct on the 3B+, else SS
     `/api/frame.npy`, `/api/raw`, …, plus an MJPEG browser UI) runs in two roles:
     - **On the camera Zero** (`--source pi`): owns the camera (picamera2, manual
       exposure/gain). Default **fast view**: colour 640×480 JPEGs from the camera's
-      hardware encoder, up to 30 fps, on `/stream`. **Raw view** (and on demand for
+      hardware encoder, up to 30 fps, on `/stream`, with the ISP's lens-shading tables made
+      flat for the telescope (switchable back to the stock tables on the page). **Raw view** (and on demand for
       locate): raw 10-bit Bayer, 2×2-summed linear frames on `/api/raw`. Its systemd unit filters traffic, so only the Zero itself and the
       3B+ over USB can connect.
     - **On the host Pi** (`--source remote`, the *hub*): gets frames from the Zero

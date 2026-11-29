@@ -11,8 +11,9 @@ edit config on the Pi directly; edit it here and redeploy.
 |---|---|
 | `provision.sh` | Runs on the Pi as root. Installs packages (incl. the camera stack from apt), copies `rootfs/` over `/`, validates and reloads sshd, disables Bluetooth, sets up the USB gadget link (replacing the stock `rpi-usb-gadget` setup), moves the Wi-Fi connection out of netplan, turns on systemd linger for `max` (so the first SSH login after a gap isn't ~5 s slower), installs the camera server to `/opt/roboscope` and restarts its service, prints `REBOOT NEEDED` when needed. Idempotent. Run it over Wi-Fi: the USB step can drop the USB link. |
 | `rootfs/etc/ssh/sshd_config.d/10-roboscope-keyonly.conf` | Key-only SSH, no root login (overrides the Imager's `50-cloud-init.conf`). |
-| `rootfs/etc/apt/apt.conf.d/20auto-upgrades` | Daily apt update + unattended-upgrade. |
-| `rootfs/etc/apt/apt.conf.d/52roboscope-unattended-upgrades` | Lets unattended-upgrades install from the Raspbian and Raspberry Pi origins (the stock config only matches Debian's, so it would upgrade nothing). No automatic reboot. |
+| `rootfs/etc/apt/apt.conf.d/20auto-upgrades` | Automatic apt update and upgrade **off** (since 2026-11-29: they ran just after power-up, while working). Upgrade both Pis with `scripts/upgrade_pis.sh`. |
+| `rootfs/etc/update-motd.d/95-roboscope-upgrade-age`, `rootfs/usr/local/lib/roboscope/upgrade-age.py` | Prints "N days since the last OS upgrade" at each SSH login, as a WARNING past 30 days or if none is recorded (stamp `/var/lib/roboscope/last-os-upgrade`, touched by `upgrade_pis.sh`). The camera page shows the same reminder. `upgrade-age.py` is identical on both Pis. Installed mode 755 (the motd hook). |
+| `rootfs/etc/apt/apt.conf.d/52roboscope-unattended-upgrades` | Used by `upgrade_pis.sh`: lets unattended-upgrade install from the Raspbian and Raspberry Pi origins (the stock config only matches Debian's, so it would upgrade nothing). No automatic reboot. |
 | `rootfs/usr/local/lib/roboscope/maintenance-dropin.conf`, `maintenance-ok.py` | OS maintenance yields to the telescope. `provision.sh` links the drop-in into each maintenance unit (apt-daily, apt-daily-upgrade, man-db, e2scrub_all, fstrim, dpkg-db-backup, logrotate): a run is skipped while the camera server is not idle (asked with `/api/status?passive=1`; runs anyway if nothing answers), and otherwise runs at the lowest CPU and disk priority. Identical on both Pis (`tests/test_pi_maintenance.py`). To see skips: `journalctl -u apt-daily-upgrade` etc. Deploys no longer run an `unattended-upgrade --dry-run`; run `sudo unattended-upgrade --dry-run` on the Pi to check. |
 | `rootfs/etc/systemd/system/roboscope-camera.service` | Runs `python3 -m roboscope_camera.server --source pi` as `max` on 0.0.0.0:47623 (= `client.PORT`), restart on failure. systemd's IP filter (`IPAddressAllow=localhost 10.12.194.2`, `IPAddressDeny=any`) admits only the Zero itself (SSH tunnels) and the host Pi's hub over USB. Tested: refused from the LAN and from the 3B+'s Wi-Fi address. |
 | `rootfs/etc/udev/rules.d/87-roboscope-gadget-load.rules`, `rootfs/etc/modprobe.d/g_ether.conf` | Load the USB Ethernet gadget (`g_ether`) once the USB controller appears, **and open `usb0` in the same step**, with fixed MACs (Pi end `02:72:62:00:00:01`, host end `02:72:62:00:00:02`). Opening `usb0` more than a few seconds after the host enumerates the gadget often left the link one-way after a cold power-up; see the USB link section. |
@@ -125,9 +126,7 @@ macOS and Linux). Wi-Fi stays up for management and updates.
     end to end at ~87% of the Zero's CPU, frames ~16 ms old at the hub. A locate or raw
     download switches the camera to its raw setup for ~1–2.5 s. With the raw stream
     configured alongside, the Zero maxed out at ~20 fps (hardware_findings.md,
-    2026-11-27). **TODO:** its colours have a cyan centre and magenta edges from the
-    ISP's lens-shading correction, which is tuned for the camera's own lens; fix with a
-    flat lens-shading tuning file;
+    2026-11-27). Its lens shading is flat by default; see "Lens shading" below;
   - the frame stamp (`#<frame number> <capture time>` and the frame's age) is drawn by
     the page from each stream part's headers, no longer into the image (until
     2026-11-26 it was, at 3.4 ms per frame on the Zero).
@@ -150,3 +149,34 @@ macOS and Linux). Wi-Fi stays up for management and updates.
   - exposure 0.13 ms to 3.07 s, gain 1 to 63.9;
   - controls take effect 3 frames after they're set.
   The probe that measured these was a one-off and isn't kept.
+
+## Lens shading (fast view)
+- **What it is:** a brightness change across the frame that depends on colour. A small
+  lens vignettes, so its corners get less light, and light reaches the edge pixels at
+  a steeper angle, where the pixels' microlenses and colour filters pass red, green
+  and blue differently. The ISP undoes this with gain tables (`rpi.alsc` in
+  `/usr/share/libcamera/ipa/rpi/vc4/ov5647.json`, package `libcamera-ipa`): a 16×12
+  luminance table for all colours, red (Cr) and blue (Cb) tables per colour
+  temperature, and an adaptive part that adjusts them from the image. They are gains
+  per region, so they can't correct chromatic aberration (colours focusing at
+  different places), which needs light moved, not scaled.
+- **Why it's wrong here:** the stock tables were measured with the module's own lens,
+  which is removed at the telescope's prime focus. At f/6.5 light reaches every pixel
+  nearly straight on, so the pattern they undo isn't there and the correction itself
+  becomes the error: corners brightened up to 2.26× (applied at
+  `luminance_strength` 0.5, so ~1.6×), red raised towards the edges (4–15% depending
+  on colour temperature) and blue raised in the centre (~9–11%). Auto white balance
+  then shifts the whole frame, so the centre looks cyan and the edges magenta.
+- **What the server does:** `lens_shading` = "flat" (default) opens the camera with a
+  copy of that file made by `sources.flatten_lens_shading`: each colour table replaced
+  by its own average (kept because white balance was tuned with it), luminance 1.0,
+  adaptive off (`n_iter` 0). "stock" uses the file unchanged. The page's "Lens
+  shading" control switches; the camera closes and reopens (the stream pauses
+  1.2–1.5 s, measured 2026-11-29). No file on the Pi changes. The raw view and locate
+  don't use the ISP and are unaffected either way.
+- **Checked:** libcamera logs which file each open uses (`journalctl -u
+  roboscope-camera | grep "Using tuning"`): the stock path, or a `/tmp/tmp…` copy for
+  flat. At startup it shows stock then flat (the server learns the model from a stock
+  open first). **Not yet checked:** the colour itself; the test frames were dark.
+- Chromatic aberration from the telescope's own objective (coloured halos round bright
+  stars, if it is an achromat) is separate and untouched by either setting.

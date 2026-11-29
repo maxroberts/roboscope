@@ -1340,7 +1340,8 @@ messages:
 - A 200 ms / gain 8 snapshot (cover off, an out-of-focus bright scene) shows colour
   working but with **a cyan centre and magenta edges**: the ISP's lens-shading
   correction is tuned for the camera module's own lens, not the telescope. Fixable
-  with a tuning file that makes the lens-shading table flat; not done yet. At 200 ms
+  with a tuning file that makes the lens-shading table flat (done in code 2026-11-29,
+  see below). At 200 ms
   the fast view runs at ~5 fps (the frame period follows the exposure).
 - No 3B+ under-voltage events after the 06:28 supply change through these tests.
 
@@ -1363,3 +1364,41 @@ messages:
   the lowest priority) per maintenance run.
 - Consequence: a browser tab left streaming all day postpones maintenance all day;
   each daily timer tries again the next day.
+
+## 2026-11-29: flat lens shading for the fast view
+- What lens shading is and why the stock tables are wrong at prime focus:
+  hardware/camera_pi/README.md, "Lens shading (fast view)".
+- The Zero's and the 3B+'s `ov5647.json` are identical (md5 3ed84db8…, both from
+  `libcamera-ipa`), so the tables read on the 3B+ are the ones the camera uses. Range
+  across the frame: luminance 1.004–2.263; Cr 1.031–1.105 (3000 K), 1.295–1.488
+  (5000 K), 1.511–1.569 (6500 K); Cb 1.659–1.839, 1.161–1.271, 1.151–1.255. Red rises
+  towards the edges and blue peaks in the centre at every temperature.
+- Source of the fast view's cyan centre / magenta edges, from the Zero's
+  `/usr/share/libcamera/ipa/rpi/vc4/ov5647.json`, `rpi.alsc` (read 2026-11-27): a
+  16×12 luminance table from 1.01 at the centre to 2.24 in the corners, applied at
+  `luminance_strength` 0.5; colour tables that vary across the frame (Cr at 3000 K:
+  centre 1.031, corner 1.105; Cb: 1.831 and 1.684); and the adaptive correction on.
+  All of it is tuned for the module's own lens, which is removed at prime focus. Auto
+  white balance then shifts the whole frame. The raw view and locate don't use the ISP
+  and are unaffected.
+- Change: `lens_shading` setting, default "flat". The Zero's server opens the camera
+  with a copy of the stock tuning in which each colour table is its own mean (keeps
+  the per-colour-temperature gain AWB was tuned with), the luminance table is 1.0 and
+  `n_iter` is 0 (adaptive off). "stock" reopens it with the unmodified file. The page
+  has a "Lens shading" control. Nothing on the Pi's disk changes.
+- On the Zero (06:12–06:21): the first version never applied the flat tables. Every
+  open logged `Using tuning file /usr/share/libcamera/ipa/rpi/vc4/ov5647.json`. Cause:
+  `_open` called `Picamera2.global_camera_info()` (for the model name) before
+  `Picamera2(tuning=...)`. libcamera loads the tuning when picamera2 starts its camera
+  manager, and that call started it while `LIBCAMERA_RPI_TUNING_FILE` was still unset;
+  the open that followed reused it. A probe with the service stopped showed
+  `Picamera2(tuning=dict)`, `(tuning=path)` and `(tuning=None)` each loading their own
+  file, three times in one process (picamera2 0.3.39, libcamera 0.8.0+rpt20261104).
+  Fix: the model comes from the previous open's camera_properties; the server opens
+  with stock first, then reopens with flat.
+- After the fix: startup logs stock then `/tmp/tmp…` (flat); switching to stock and
+  back logs each file in turn, and the stream pauses 1.2–1.5 s per switch.
+- **Not yet checked: the colour itself.** The scene was dark (green ~17 of 255 at
+  10 ms gain 1, unchanged at 300 ms gain 8, before sunrise), so centre/edge colour
+  ratios were noise. Repeat in daylight or with a lamp: `/api/jpeg` frames with flat
+  vs stock, compare centre and edge R/G and B/G, and check white balance looks right.

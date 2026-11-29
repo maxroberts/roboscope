@@ -15,7 +15,7 @@ Details:
         and stream open/close logging;
       - the fast view: frames are JPEG-only, the stream passes them through, raw frames
         taken for a locate are skipped by the stream, /api/jpeg, and settings
-        validation of view and fast_fps;
+        validation of view, fast_fps and lens_shading;
       - idle mode switching and waking;
       - `client.connect()` on the host Pi going straight to the local hub;
       - `preview_size` in `render_preview` (shrinks by max-pool, no double reduction for
@@ -144,6 +144,9 @@ def test_fast_view_passes_jpegs_and_skips_raw_frames(cam, monkeypatch):
         client.set(view="bogus")
     with pytest.raises(CameraError, match="400"):
         client.set(fast_fps=60)
+    with pytest.raises(CameraError, match="400"):
+        client.set(lens_shading="bogus")
+    assert client.set(lens_shading="stock")["lens_shading"] == "stock"
 
 
 def test_idle_mode_switches_and_wakes(cam, monkeypatch):

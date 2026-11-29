@@ -5,7 +5,9 @@ Details:
     by `server.py`:
       - **Camera Zero** (`--source pi`, system service `roboscope-camera`): owns the
         camera. In the default **fast view** it streams colour JPEGs made by the
-        camera's hardware encoder (640×480, up to 30 fps, ~20 KB each; `/stream`); in
+        camera's hardware encoder (640×480, up to 30 fps, ~20 KB each; `/stream`), with
+        the ISP's lens-shading tables flat by default (`lens_shading`: the stock tables
+        are for the module's own lens and tint the telescope image); in
         the **raw view**, and briefly in the fast view whenever a locate or raw download
         needs one, it captures linear raw frames, bins them and offers them on
         `/api/raw`. It listens on
@@ -21,7 +23,7 @@ Details:
         (demand-matched capture). Locate and raw downloads always fetch full-size frames.
         The hub renders the raw-view preview, runs locate and serves the UI on the 3B+'s
         loopback. The page draws the stream into a canvas with its own overlays
-        (crosshair, star box, frame stamp and age) and a "true colour" toggle.
+        (crosshair, star box, frame stamp and age) a "true colour" toggle and the lens-shading choice.
         With `--mount /dev/ttyACM0` the UI also steers the mount
         (`roboscope.mount.jog`, imported only then, so the Zero never needs it).
     Clients:

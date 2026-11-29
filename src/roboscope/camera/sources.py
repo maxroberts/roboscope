@@ -41,7 +41,9 @@ Details:
       and gain, with AE off. Raw setup: AWB off, raw unpacked 10-bit Bayer (SGBRG10), so
       no ISP processing affects the numbers. Fast setup: the full-sensor 1296×972 mode
       (the same field of view as the raw binned mode), a 640×480 ISP stream with AWB on,
-      hardware MJPEG via picamera2's MJPEGEncoder, no raw stream. Measured on the Pi (2026-11-25, picamera2
+      hardware MJPEG via picamera2's MJPEGEncoder, no raw stream. The ISP's lens-shading
+      tables are flat by default (`lens_shading`, `flatten_lens_shading`); changing that
+      reopens the camera. Measured on the Pi (2026-11-25, picamera2
       from Trixie):
         - the raw buffer is uint8 (h, 2·w); `.view(uint16)` gives (h, w) with values
           right-aligned, 0..1023, so the 2×2-summed clip level is 4092;
@@ -61,6 +63,7 @@ Details:
       Details are in the class docstring.
 """
 
+import copy
 import io
 import json
 import threading
@@ -74,6 +77,7 @@ from .starfind import bin_bayer
 
 MODES = ("binned", "full")
 VIEWS = ("fast", "raw")
+LENS_SHADING = ("flat", "stock")  # fast view's ISP lens-shading tables; see flatten_lens_shading
 FAST_SIZE = (640, 480)          # fast-view JPEG size (4:3, the whole sensor field)
 RAW_HOLD_S = 1.5                # fast view: stay in the raw setup this long after a request
                                 # (the fast stream pauses meanwhile, so keep it short)
@@ -98,6 +102,7 @@ class CameraSettings:
     preview_size: str = "full"             # "full" | "half" | "quarter" (PREVIEW_SIZES)
     view: str = "fast"                     # "fast" (colour JPEG) | "raw" (linear); see notes
     fast_fps: float = 30.0                 # fast-view frame rate (camera and stream)
+    lens_shading: str = "flat"             # fast view: "flat" (telescope) | "stock" tables
 
     def updated(self, changes: dict) -> "CameraSettings":
         """A copy with `changes` applied and validated (not clamped; see CameraServer).
@@ -117,6 +122,8 @@ class CameraSettings:
             raise ValueError("stretch must be 'auto' or 'manual'")
         if s.view not in VIEWS:
             raise ValueError(f"view must be one of {VIEWS}")
+        if s.lens_shading not in LENS_SHADING:
+            raise ValueError(f"lens_shading must be one of {LENS_SHADING}")
         if not 1 <= s.fast_fps <= 30:
             raise ValueError("fast_fps must be 1-30 (30 measured on the Zero)")
         if s.preview_size not in PREVIEW_SIZES:
@@ -288,6 +295,46 @@ class _JpegSink(io.BufferedIOBase):
         return len(buf)
 
 
+def flatten_lens_shading(tuning: dict) -> dict:
+    """A copy of a libcamera Raspberry Pi tuning dict with lens shading made spatially flat.
+
+    Why: the stock tables in the sensor's tuning file (e.g. ov5647.json) correct the
+    camera module's own lens. At the telescope's prime focus that lens is gone, so they
+    put a cyan-centre, magenta-edge cast and bright edges on the ISP image (the fast
+    view). Used by PicameraSource for `lens_shading="flat"`.
+
+    What changes, in the "rpi.alsc" algorithm only:
+      - each colour table (calibrations_Cr / calibrations_Cb, one per colour
+        temperature) is replaced by its own mean everywhere. The overall chroma gain at
+        each colour temperature stays as tuned, because auto white balance was tuned
+        together with it; only the variation across the frame goes;
+      - luminance_lut is set to 1.0 everywhere (no edge brightening);
+      - n_iter = 0: the adaptive correction, which would re-learn a pattern from the
+        image, is off.
+    Everything else in the file is kept.
+
+    Args:
+        tuning: a version-2 tuning dict ({"version": 2.0, "algorithms": [{name: {...}}]}),
+            e.g. from `Picamera2.load_tuning_file`. Not modified.
+    Raises:
+        ValueError: the tuning has no "rpi.alsc" algorithm.
+    """
+    t = copy.deepcopy(tuning)
+    for algo in t.get("algorithms", []):
+        alsc = algo.get("rpi.alsc")
+        if alsc is None:
+            continue
+        alsc["n_iter"] = 0
+        for key in ("calibrations_Cr", "calibrations_Cb"):
+            for cal in alsc.get(key, []):
+                mean = sum(cal["table"]) / len(cal["table"])
+                cal["table"] = [round(mean, 4)] * len(cal["table"])
+        if "luminance_lut" in alsc:
+            alsc["luminance_lut"] = [1.0] * len(alsc["luminance_lut"])
+        return t
+    raise ValueError("tuning has no rpi.alsc algorithm")
+
+
 class PicameraSource:
     """The Pi camera through picamera2, with a raw setup and a fast (hardware MJPEG) setup.
 
@@ -300,10 +347,11 @@ class PicameraSource:
         `jpeg` set. Exposure and gain come from the settings; the frame's exposure,
         gain and start time are the commanded values and the JPEG's arrival time, not
         per-frame metadata (good enough for display; never used for measurement).
-    TODO (user, 2026-11-27): the fast view's colour has a cyan centre and magenta edges.
-    The ISP's lens-shading correction (ALSC) is tuned for the camera module's own lens,
-    not the telescope. Fix with a tuning file whose lens-shading tables are flat
-    (hardware_findings.md, "fast view (hardware MJPEG) in service").
+    Lens shading (`settings.lens_shading`, fast view only; raw frames bypass it): the
+    ISP's tuning is fixed when the camera is opened, so a change closes the camera and
+    opens it again (`_open`) with either the stock tuning file ("stock") or a copy made
+    flat by `flatten_lens_shading` ("flat", the default: the stock tables are for the
+    module's own lens and put a cyan-centre, magenta-edge cast on the telescope image).
     In the fast view, `want_raw` (set by the server) switches to the raw binned setup
     until RAW_HOLD_S after the last request, then back. A switch stops and restarts the
     camera, and new controls apply ~3 frames later, so the first raw frame after a
@@ -313,10 +361,8 @@ class PicameraSource:
     RAW_SIZES = {"binned": (1296, 972), "full": (2592, 1944)}
 
     def __init__(self):
-        from picamera2 import Picamera2       # Pi only
-
-        self.cam = Picamera2()
-        self.props = self.cam.camera_properties
+        self.cam = None
+        self._shading = None                  # lens_shading the camera was opened with
         self._setup = None                    # ("raw", mode) | ("fast", "binned")
         self._settings: CameraSettings | None = None
         self._idle = False
@@ -327,6 +373,46 @@ class PicameraSource:
         self._raw_until = 0.0                 # fast view: stay raw until (monotonic)
         self.want_raw = False                 # set by the server (see module notes)
         self.white = 1023 * 4                 # 10-bit clip × 4 pixels per 2×2 cell
+        self._model = None                    # sensor model, e.g. "ov5647" (from _open)
+        # Open with the stock tuning first: that is how the model (which names the tuning
+        # file to flatten) is learned. configure() then reopens for "flat".
+        self._open("stock")
+
+    def _open(self, shading: str) -> None:
+        """(Re)open the camera with the tuning for `shading` (LENS_SHADING; class notes).
+
+        Stops and closes an open camera first and leaves no setup configured
+        (`_setup = None`), so the next `configure` or `capture` switches into one.
+        Takes about a second on the Zero, so only `configure` calls it, on a change
+        (and __init__, once, with "stock").
+
+        libcamera reads the tuning (from the LIBCAMERA_RPI_TUNING_FILE environment
+        variable that Picamera2(tuning=...) sets) when picamera2 starts its camera
+        manager. So nothing here may touch the manager before Picamera2(tuning=...):
+        calling Picamera2.global_camera_info() first made every open use the stock file
+        (found on the Zero, 2026-11-29; hardware_findings.md). The model therefore comes
+        from the previous open's camera_properties.
+        """
+        from picamera2 import Picamera2       # Pi only
+
+        if self.cam is not None:
+            self._stop()
+            self.cam.close()
+            self._setup = None
+        tuning = None                         # None: the sensor's stock tuning file
+        if shading == "flat":
+            tuning = flatten_lens_shading(Picamera2.load_tuning_file(f"{self._model}.json"))
+        self.cam = Picamera2(tuning=tuning)
+        self.props = self.cam.camera_properties
+        self._model = self.props["Model"]
+        self._shading = shading
+
+    def _stop(self) -> None:
+        """Stop the camera (and the encoder, in the fast setup), if started."""
+        if self._setup is not None and self._setup[0] == "fast":
+            self.cam.stop_recording()
+        else:
+            self.cam.stop()
 
     def now_ns(self) -> int:
         return time.clock_gettime_ns(time.CLOCK_BOOTTIME)
@@ -348,6 +434,8 @@ class PicameraSource:
 
     def configure(self, settings: CameraSettings) -> None:
         self._settings = settings
+        if settings.lens_shading != self._shading:
+            self._open(settings.lens_shading)
         want = ("fast", "binned") if settings.view == "fast" else ("raw", settings.mode)
         if want != self._setup:
             self._switch(want)
@@ -359,10 +447,7 @@ class PicameraSource:
         from picamera2.outputs import FileOutput
 
         if self._setup is not None:
-            if self._setup[0] == "fast":
-                self.cam.stop_recording()     # stops the encoder and the camera
-            else:
-                self.cam.stop()
+            self._stop()
         if setup[0] == "fast":
             cfg = self.cam.create_video_configuration(
                 main={"size": FAST_SIZE, "format": "YUV420"},
@@ -463,10 +548,7 @@ class PicameraSource:
                      wall_time=wall, jpeg=data)
 
     def close(self) -> None:
-        if self._setup is not None and self._setup[0] == "fast":
-            self.cam.stop_recording()
-        else:
-            self.cam.stop()
+        self._stop()
         self.cam.close()
 
 
@@ -512,7 +594,7 @@ class RemoteSource:
         - While idle, it fetches with `passive=1`, which doesn't count as activity
           upstream, so the Zero can drop to its own idle frame rate.
         - `configure()` forwards only the sensor settings (mode, exposure_ms, gain, view,
-          fast_fps) to the upstream's `/api/settings`. Display settings stay with this
+          fast_fps, lens_shading) to the upstream's `/api/settings`. Display settings stay with this
           server.
         - `now_ns()` estimates the upstream's clock (which `Frame.start_ns` uses) from
           the `X-Now-Ns` header of each response, as a safe upper bound:
@@ -527,7 +609,7 @@ class RemoteSource:
     malformed response. The server's capture loop logs them and retries after 1 s.
     """
 
-    SENSOR_KEYS = ("mode", "exposure_ms", "gain", "view", "fast_fps")
+    SENSOR_KEYS = ("mode", "exposure_ms", "gain", "view", "fast_fps", "lens_shading")
     # Highest preview rate per preview size that the Zero sustains while feeding this
     # source over USB (binned mode), with demand-matched capture. Measured 2026-11-26
     # from the 3B+, each rate in isolation and twice (hardware_findings.md, "preview size
