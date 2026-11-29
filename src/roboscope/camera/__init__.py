@@ -23,7 +23,9 @@ Details:
         (demand-matched capture). Locate and raw downloads always fetch full-size frames.
         The hub renders the raw-view preview, runs locate and serves the UI on the 3B+'s
         loopback. The page draws the stream into a canvas with its own overlays
-        (crosshair, star box, frame stamp and age) a "true colour" toggle and the lens-shading choice.
+        (crosshair, star box, frame stamp and age), a "true colour" toggle, display-only
+        orientation (shown rotated 180° by default, with horizontal/vertical flips on
+        top) and the lens-shading choice.
         With `--mount /dev/ttyACM0` the UI also steers the mount
         (`roboscope.mount.jog`, imported only then, so the Zero never needs it).
     Clients:

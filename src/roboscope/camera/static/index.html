@@ -12,7 +12,11 @@
   server's log (POST /api/client_log), so they can be read on the hub with journalctl. View "fast" (default) is the
   camera's colour JPEG stream (smooth scaling); "raw" is the linear preview (pixelated
   scaling, so pixels stay visible). "True colour" (this browser only, saved locally)
-  shows the image unfiltered; off, it is grey, red-tinted in the night theme. Stretch,
+  shows the image unfiltered; off, it is grey, red-tinted in the night theme. The image
+  is shown rotated 180° by default (BASE_FLIP, the user's choice, 2026-11-29, so the
+  scene moves the right way with the mount buttons); "Flip" horizontal / vertical (this
+  browser only, saved locally, default off) mirrors it further, with the star box. Display
+  only: star positions, snapshots and .npy downloads keep the sensor's own orientation. Stretch,
   preview size and preview fps apply to the raw view only, fast fps and "Lens shading"
   (flat or stock ISP tables, a camera setting; a change reopens the camera) to the fast
   view. Exposure and gain each have a number box and a log-scale slider (gain 1–64×; a
@@ -109,6 +113,7 @@
       <label>View <select id="view"><option value="fast">fast (colour JPEG)</option><option value="raw">raw (linear)</option></select></label>
       <label>Fast fps <input id="fast_fps" type="number" min="1" max="30" step="1"></label>
       <label>True colour <input id="color" type="checkbox"></label>
+      <label>Flip <span><input id="flip_x" type="checkbox"> horizontal <input id="flip_y" type="checkbox"> vertical</span></label>
       <label>Lens shading <select id="lens_shading" title="fast view: the ISP's lens-shading tables. Flat suits the telescope; stock is tuned for the camera module's own lens (cyan centre, magenta edges here). A change reopens the camera (~1 s)."><option value="flat">flat (telescope)</option><option value="stock">stock (module lens)</option></select></label>
       <label>Stretch <select id="stretch"><option value="auto">auto</option><option value="manual">manual</option></select></label>
       <label>Black <input id="black" type="number" step="any"></label>
@@ -205,6 +210,17 @@ $("color").addEventListener("change", e => {
   localStorage.setItem("roboscope.color", e.target.checked ? "1" : "0");
   document.body.classList.toggle("color", e.target.checked);
 });
+// Flip: display only. BASE_FLIP is the default orientation for every viewer: the camera
+// sits rotated 180° (both flips), chosen by the user on 2026-11-29 so that the scene
+// moves the right way on screen. The boxes flip relative to it: this browser only
+// (localStorage, "roboscope.flip2_*"; the older "roboscope.flip_*" keys stored absolute
+// flips and are dropped), default unchecked. draw() combines the two.
+const BASE_FLIP = {x: true, y: true};
+for (const id of ["flip_x", "flip_y"]) {
+  localStorage.removeItem("roboscope." + id);
+  $(id).checked = localStorage.getItem("roboscope.flip2_" + id.slice(-1)) === "1";
+  $(id).addEventListener("change", e => localStorage.setItem("roboscope.flip2_" + id.slice(-1), e.target.checked ? "1" : "0"));
+}
 
 // ---- Stream: read /stream with fetch, draw each JPEG and the overlays on the canvas ----
 // Parts are "--frame", headers (Content-Length, X-Seq, X-Wall-Time, ...), a blank
@@ -274,7 +290,10 @@ function draw(bmp, p) {
   if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
   const g = c.getContext("2d");
   g.imageSmoothingEnabled = settings.view !== "raw";      // raw: keep pixels visible
+  const fx = BASE_FLIP.x !== $("flip_x").checked, fy = BASE_FLIP.y !== $("flip_y").checked;
+  g.save(); g.translate(fx ? w : 0, fy ? h : 0); g.scale(fx ? -1 : 1, fy ? -1 : 1);
   g.drawImage(bmp, 0, 0, w, h);
+  g.restore();                          // overlays below stay unmirrored (readable text)
   const px = Math.max(1, Math.round(dpr));
   g.lineWidth = px;
   if (settings.crosshair) {                                // dashed black/white: visible anywhere
@@ -287,7 +306,10 @@ function draw(bmp, p) {
   const fix = status.last_fix, sensor = status.info && status.info.sensor_size;
   if (fix && fix.found && sensor && Date.now() / 1000 - fix.frame.wall_time < 30) {
     // The image covers the whole sensor in both views (full-sensor px → canvas px).
-    const x = fix.x / sensor[0] * w, y = fix.y / sensor[1] * h, r = 12 * px;
+    // Flipped like the image, so the box stays on the star.
+    let x = fix.x / sensor[0] * w, y = fix.y / sensor[1] * h; const r = 12 * px;
+    if (fx) x = w - x;
+    if (fy) y = h - y;
     g.strokeStyle = "#0f0"; g.strokeRect(x - r, y - r, 2 * r, 2 * r);
   }
   const t = new Date(p.wall * 1000), pad = n => String(n).padStart(2, "0");
