@@ -1282,3 +1282,84 @@ messages:
   0.5 s stillness check; those entries now say so.
 - Run-on matches the step-up test (Alt at 12,000 here ~0.5° vs ~0.37° there; scatter
   of one POS round trip, ~600 counts at that speed).
+
+## 2026-11-27 06:28 PST: 3B+ supply raised from 5.25 V to 5.5 V
+- The user raised the bench supply feeding the 3B+ to 5.5 V to see whether it stops
+  the under-voltage events. Baseline before the change (this boot, up 1 h 22 min):
+  - 10 kernel `Undervoltage detected!` events. Apart from the boot, they came in two
+    clusters: 06:05–06:07 (around a code deploy and `uv sync`) and 06:21–06:26, while
+    the camera Zero, which is powered from the 3B+'s USB port, ran the MJPEG probe at
+    100% CPU. The last one ended 06:25:56.
+  - `throttled=0xd0008` at 06:28:01: the soft temperature limit was active then (bit 3)
+    and had occurred (bit 19), besides the under-voltage bits. 57.5 °C at 06:28:06,
+    load average ~2.7.
+- `get_throttled`'s "has occurred" bits stay set until a reboot, so the test is the
+  kernel log: `journalctl -k | grep -i undervoltage` after 06:28 PST.
+
+## 2026-11-27: hardware MJPEG preview on the camera Zero (feasibility probe)
+- Why: the user wants a faster live view for debugging, like the 2019 UV4L stream
+  (hardware MJPEG, 640×480). Today the Zero ships raw 16-bit frames (~630 KB at "full")
+  and bins them on its CPU, which caps the preview at 6–8 fps.
+- Present on the Zero: the `bcm2835-codec` hardware codec, the `bcm2835-isp`, and
+  picamera2 0.3.39 with `MJPEGEncoder`. ~290 MB RAM available.
+- Probe (scratchpad script, camera service stopped for each run): video configuration
+  with a 640×480 YUV420 ISP stream, AWB on, manual 10 ms exposure, hardware MJPEG at
+  `Quality.MEDIUM`, ~17–20 KB per frame. CPU from /proc/stat over 8 s per phase.
+
+  | Configuration | Target fps | Encoded fps | Zero CPU |
+  |---|---|---|---|
+  | + unpacked raw stream (1296×972), as today | 30 | 20.2 (17.4 with raw reads at ~2 Hz) | 100% |
+  | same | 15 | 14.9 (14.9) | 100% |
+  | same | 10 | 10.0 (9.9) | 100% |
+  | same | 5 | 5.0 (5.0) | 30–50% |
+  | no raw stream, sensor mode auto (640×480) | 30 / 20 / 15 / 10 | 30.0 / 20.0 / 15.0 / 10.0 | 68 / 43 / 38 / 32% |
+  | no raw stream, sensor mode forced to 1296×972 | 30 / 15 | 30.1 / 15.0 | 70 / 43% |
+
+- **Delivering the unpacked raw stream to Python on every frame is what costs CPU**,
+  not the encoding. Without it, 30 fps fits in ~70% of the Zero's CPU.
+- **Field of view:** the 1296×972 mode covers the full sensor (crop 2592×1944); the
+  640×480 mode crops to 2560×1920 (1.2% narrower). Forcing 1296×972 keeps the fast
+  view's field identical to star finding's at no extra CPU.
+- The sample frame was valid but near-black: 10 ms at gain 1 on a dim scene.
+- No 3B+ under-voltage events during the two runs after the 06:28 supply change (the
+  earlier runs at 100% Zero CPU coincided with the 06:21–06:26 events).
+
+## 2026-11-27: fast view (hardware MJPEG) in service
+- Built from the probe above. The Zero's default "fast" view: the 1296×972 sensor mode
+  (full field), a 640×480 ISP stream with AWB on, hardware MJPEG, no raw stream. The
+  hub reads the Zero's `/stream` and passes the JPEGs through; the page draws them in a
+  canvas with its own overlays.
+- Measured on the 3B+ reading the hub's `/stream` for 5 s: **29.6 fps, 19.2 KB per
+  frame, frame age median 16 ms** (7–43 ms; the Zero's capture time vs the 3B+'s
+  clock). Before: 2–8 fps and ~0.3–0.8 s from light to screen. The Zero's CPU was ~87%
+  busy (13% idle) while streaming, more than the probe's 70% because it also serves
+  the stream over HTTP.
+- In the fast view, locate takes 0.8–1.0 s through the hub (10 ms exposures) and a raw
+  `.npy` download 0.94 s: the Zero switches to its raw setup on demand. The stream
+  resumes ~2.6 s after the last raw request (RAW_HOLD_S 1.5 s plus the switch).
+- A 200 ms / gain 8 snapshot (cover off, an out-of-focus bright scene) shows colour
+  working but with **a cyan centre and magenta edges**: the ISP's lens-shading
+  correction is tuned for the camera module's own lens, not the telescope. Fixable
+  with a tuning file that makes the lens-shading table flat; not done yet. At 200 ms
+  the fast view runs at ~5 fps (the frame period follows the exposure).
+- No 3B+ under-voltage events after the 06:28 supply change through these tests.
+
+## 2026-11-27: OS maintenance yields to the telescope (both Pis)
+- Why: the Zero's apt update (08:04) and man-db rebuild (08:05) ran while the user was
+  debugging the stream, and its daily upgrade (06:25) during the MJPEG probes; each
+  deploy also ran an `unattended-upgrade --dry-run` that took minutes on the Zero.
+- Now (user's choice, no fixed time window): the maintenance units (apt-daily,
+  apt-daily-upgrade, man-db, e2scrub_all, fstrim, dpkg-db-backup, logrotate) get a
+  drop-in (`hardware/*/rootfs/usr/local/lib/roboscope/maintenance-dropin.conf`):
+  - `ExecCondition=` `maintenance-ok.py`: skip the run while the local camera server
+    (Zero) or hub (3B+) reports `idle: false`, asked with `/api/status?passive=1` so
+    the question doesn't wake it; run anyway if nothing answers;
+  - `Nice=19`, `CPUWeight=1`, `IOSchedulingClass=idle`, `IOWeight=1`.
+- Deploys no longer run the dry run (the Zero's provisioning took 2 min 22 s after
+  the change, most of it the systemd reloads and the camera restart).
+- Verified with the camera page open: both Pis show the priorities on man-db.service,
+  and `systemctl start man-db` logged "Skipped due to 'exec-condition'" with
+  "roboscope: telescope in use". The check itself costs ~2.6 s of CPU on the Zero (at
+  the lowest priority) per maintenance run.
+- Consequence: a browser tab left streaming all day postpones maintenance all day;
+  each daily timer tries again the next day.

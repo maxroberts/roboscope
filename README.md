@@ -126,13 +126,16 @@ with connect() as cam:                     # the hub: direct on the 3B+, else SS
 - `roboscope.camera`: the narrow camera.
   - One server (`server.py`, HTTP API: `/api/locate`, `/api/settings`,
     `/api/frame.npy`, `/api/raw`, …, plus an MJPEG browser UI) runs in two roles:
-    - **On the camera Zero** (`--source pi`): owns the camera (picamera2, raw 10-bit
-      Bayer, manual exposure/gain, 2×2-summed linear frames) and offers each frame on
-      `/api/raw`. Its systemd unit filters traffic, so only the Zero itself and the
+    - **On the camera Zero** (`--source pi`): owns the camera (picamera2, manual
+      exposure/gain). Default **fast view**: colour 640×480 JPEGs from the camera's
+      hardware encoder, up to 30 fps, on `/stream`. **Raw view** (and on demand for
+      locate): raw 10-bit Bayer, 2×2-summed linear frames on `/api/raw`. Its systemd unit filters traffic, so only the Zero itself and the
       3B+ over USB can connect.
-    - **On the host Pi** (`--source remote`, the *hub*): fetches frames from the Zero
-      over USB (`RemoteSource`), at the preview's size and rate (`preview_size`, with
-      measured per-size fps limits), renders the preview, finds the star
+    - **On the host Pi** (`--source remote`, the *hub*): gets frames from the Zero
+      over USB (`RemoteSource`): in the fast view it passes the Zero's JPEG stream
+      through; in the raw view it fetches at the preview's size and rate
+      (`preview_size`, with measured per-size fps limits) and renders the preview.
+      Either way it finds the star
       (`starfind.py`, numpy only) and serves the UI. Loopback only. With `--mount` it
       also serves `/api/mount*` for the page's Mount panel (`mount/jog.py`), and holds
       the Uno's serial port while it runs.

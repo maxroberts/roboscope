@@ -33,6 +33,8 @@ Details:
       - Every SPEED stops itself: the firmware watchdog stops both axes 1 s after the
         last command, and this script commands every ~0.1 s while a leg runs.
       - Ctrl-C or any error closes the controller, which stops both axes.
+      - It refuses to start, with a message saying where to run it, if --port doesn't
+        exist (e.g. run on the Mac, where there is no /dev/ttyACM0).
       - It refuses to start while the camera hub on this machine has the Uno open
         (`/api/mount` says connected); stop it first with
         `systemctl --user stop roboscope-camera`, and restart it afterwards.
@@ -200,6 +202,11 @@ def main(argv=None) -> int:
         ap.error(f"need --max-leg < --limit <= {USER_MAX_DEG}° (test-motion rule)")
     if max(a.speeds) > cap or min(a.speeds) <= 0:
         ap.error(f"speeds must be in (0, {cap:.0f}] counts/s (the firmware cap)")
+    if not Path(a.port).exists():
+        ap.error(f"no serial port {a.port}. The Uno is plugged into the 3B+, so run this "
+                 "there: ssh max@roboscope.local, cd ~/roboscope, "
+                 "systemctl --user stop roboscope-camera, then "
+                 ".venv/bin/python scripts/mc_speed_test.py (or pass --port)")
     if hub_holds_port():
         ap.error("the camera hub has the Uno open: systemctl --user stop roboscope-camera")
 

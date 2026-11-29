@@ -4,17 +4,25 @@ Details:
     The narrow camera (Pi Zero W + OV5647 at the focuser) is served in two layers, both
     by `server.py`:
       - **Camera Zero** (`--source pi`, system service `roboscope-camera`): owns the
-        camera, captures, bins, and offers each frame on `/api/raw`. It listens on
+        camera. In the default **fast view** it streams colour JPEGs made by the
+        camera's hardware encoder (640×480, up to 30 fps, ~20 KB each; `/stream`); in
+        the **raw view**, and briefly in the fast view whenever a locate or raw download
+        needs one, it captures linear raw frames, bins them and offers them on
+        `/api/raw`. It listens on
         0.0.0.0, but a systemd IP filter admits only the Zero itself and the host Pi's
         USB address.
       - **Host Pi, 3B+** (`--source remote`, user service `roboscope-camera`): the
-        *hub*. `sources.RemoteSource` fetches frames from the Zero over the USB link at
+        *hub*. In the fast view `sources.RemoteSource` reads the Zero's JPEG stream and
+        passes the JPEGs to viewers unchanged (measured 2026-11-27: 29.6 fps, frames
+        ~16 ms old at the hub). In the raw view it fetches frames over the USB link at
         the preview's size and rate. `preview_size` is full, half or quarter (the Zero
         max-pools before sending), and `preview_fps` is capped per size at the measured
         limits: 6, 7 and 8 fps. The Zero captures only ~1.1× as fast as the hub fetches
         (demand-matched capture). Locate and raw downloads always fetch full-size frames.
-        The hub renders the browser preview, runs locate and serves the UI on the 3B+'s
-        loopback. With `--mount /dev/ttyACM0` the UI also steers the mount
+        The hub renders the raw-view preview, runs locate and serves the UI on the 3B+'s
+        loopback. The page draws the stream into a canvas with its own overlays
+        (crosshair, star box, frame stamp and age) and a "true colour" toggle.
+        With `--mount /dev/ttyACM0` the UI also steers the mount
         (`roboscope.mount.jog`, imported only then, so the Zero never needs it).
     Clients:
       - `client.py`: `connect()` returns a `CameraClient` for the hub, directly on the

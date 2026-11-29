@@ -26,6 +26,12 @@
 #        the login user (frames from the Zero over USB; preview, locate and UI here).
 #      - etc/systemd/journald.conf.d/90-roboscope.conf: journal kept on the SD card
 #        (max 100 MB), so power events and unclean resets can be traced after a reboot.
+#      - OS maintenance yields to the telescope: usr/local/lib/roboscope/
+#        maintenance-dropin.conf, linked into the .d folder of each maintenance unit
+#        (apt-daily, apt-daily-upgrade, man-db, e2scrub_all, fstrim, dpkg-db-backup,
+#        logrotate). Each run is skipped while the camera hub is not idle
+#        (maintenance-ok.py, which fails open), and runs at the lowest CPU and disk
+#        priority otherwise.
 #   3. Validates the sshd config before reloading sshd (a broken config is removed, so
 #      SSH is never left unable to start).
 #   4. Disables Bluetooth (service off now; dtoverlay=disable-bt from the next boot).
@@ -56,6 +62,16 @@ echo "== config files"
     case "$f" in */NetworkManager/system-connections/*) mode=600 ;; esac
     install -D -o root -g root -m "$mode" "rootfs/$f" "/${f#./}"
     echo "  /${f#./}"
+done
+# OS maintenance yields to the telescope (usr/local/lib/roboscope/maintenance-dropin.conf
+# and maintenance-ok.py): link the drop-in into each maintenance unit present here.
+# Linked before the daemon-reload below, which picks them up.
+for u in apt-daily apt-daily-upgrade man-db e2scrub_all fstrim dpkg-db-backup logrotate; do
+    [ -n "$(systemctl list-unit-files "$u.service" --no-legend)" ] || continue
+    mkdir -p "/etc/systemd/system/$u.service.d"
+    ln -sfn /usr/local/lib/roboscope/maintenance-dropin.conf \
+        "/etc/systemd/system/$u.service.d/90-roboscope-maintenance.conf"
+    echo "  maintenance drop-in: $u.service"
 done
 systemctl daemon-reload
 systemctl restart systemd-journald             # picks up the journald drop-in
@@ -138,8 +154,9 @@ for _ in $(seq 1 20); do [ -S "/run/user/$uid/bus" ] && break; sleep 0.5; done
 sudo -u "$PI_USER" XDG_RUNTIME_DIR="/run/user/$uid" systemctl --user daemon-reload
 sudo -u "$PI_USER" XDG_RUNTIME_DIR="/run/user/$uid" systemctl --user enable roboscope-camera.service 2>&1 | grep -v "^Created symlink" || true
 
-echo "== unattended-upgrades dry run"
-unattended-upgrade --dry-run 2>&1 | grep -E 'Allowed origins|No packages|Packages that will be upgraded' || true
+# No unattended-upgrade dry run here any more: on the Zero it downloads over Wi-Fi and
+# took minutes (2026-11-27). To check what would be upgraded, run on the Pi:
+#   sudo unattended-upgrade --dry-run
 
 # A newer kernel of the running flavour (e.g. -rpi-v8) installed means a reboot is due.
 # The image ships several kernel flavours side by side, so compare within the flavour.

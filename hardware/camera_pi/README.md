@@ -13,6 +13,7 @@ edit config on the Pi directly; edit it here and redeploy.
 | `rootfs/etc/ssh/sshd_config.d/10-roboscope-keyonly.conf` | Key-only SSH, no root login (overrides the Imager's `50-cloud-init.conf`). |
 | `rootfs/etc/apt/apt.conf.d/20auto-upgrades` | Daily apt update + unattended-upgrade. |
 | `rootfs/etc/apt/apt.conf.d/52roboscope-unattended-upgrades` | Lets unattended-upgrades install from the Raspbian and Raspberry Pi origins (the stock config only matches Debian's, so it would upgrade nothing). No automatic reboot. |
+| `rootfs/usr/local/lib/roboscope/maintenance-dropin.conf`, `maintenance-ok.py` | OS maintenance yields to the telescope. `provision.sh` links the drop-in into each maintenance unit (apt-daily, apt-daily-upgrade, man-db, e2scrub_all, fstrim, dpkg-db-backup, logrotate): a run is skipped while the camera server is not idle (asked with `/api/status?passive=1`; runs anyway if nothing answers), and otherwise runs at the lowest CPU and disk priority. Identical on both Pis (`tests/test_pi_maintenance.py`). To see skips: `journalctl -u apt-daily-upgrade` etc. Deploys no longer run an `unattended-upgrade --dry-run`; run `sudo unattended-upgrade --dry-run` on the Pi to check. |
 | `rootfs/etc/systemd/system/roboscope-camera.service` | Runs `python3 -m roboscope_camera.server --source pi` as `max` on 0.0.0.0:47623 (= `client.PORT`), restart on failure. systemd's IP filter (`IPAddressAllow=localhost 10.12.194.2`, `IPAddressDeny=any`) admits only the Zero itself (SSH tunnels) and the host Pi's hub over USB. Tested: refused from the LAN and from the 3B+'s Wi-Fi address. |
 | `rootfs/etc/udev/rules.d/87-roboscope-gadget-load.rules`, `rootfs/etc/modprobe.d/g_ether.conf` | Load the USB Ethernet gadget (`g_ether`) once the USB controller appears, **and open `usb0` in the same step**, with fixed MACs (Pi end `02:72:62:00:00:01`, host end `02:72:62:00:00:02`). Opening `usb0` more than a few seconds after the host enumerates the gadget often left the link one-way after a cold power-up; see the USB link section. |
 | `rootfs/etc/udev/rules.d/88-roboscope-usb0-up-early.rules` | Opens `usb0` whenever it appears, for other load paths (the watchdog's reload, a manual `modprobe`). |
@@ -116,15 +117,20 @@ macOS and Linux). Wi-Fi stays up for management and updates.
   - idle mode drops to 1 fps (~5% CPU) after 30 s with no requests and no open
     viewer; the next request wakes it;
   - locate takes ≈ 0.6–0.8 s (1 ms exposure), or ≈ 1.5 s at full resolution;
-  - the preview defaults to 2 fps at JPEG quality 70 (rendered by the hub in normal use;
-    this server still renders it for direct viewers);
-  - each preview frame carries a stamp in its bottom-left corner, `#<frame number>
-    <capture time>`. It costs 3.4 ms per frame on the Zero (2026-11-26).
-    - **Through the hub:** frame numbers are the hub's own, and it fetches one frame per
-      preview frame, so the number should rise by 1 per update. At 2 fps the time
-      should rise by 0.5 s.
-    - **Direct to the Zero:** the Zero captures at 10 fps, so about 5 per update.
-    - If the stamp moves like that, the browser is keeping up.
+  - the raw-view preview defaults to 2 fps at JPEG quality 70 (rendered by the hub in
+    normal use; this server still renders it for direct viewers);
+  - since 2026-11-27 the default is the **fast view**: the camera's ISP makes a
+    640×480 colour image and the hardware encoder compresses it (picamera2
+    `MJPEGEncoder`, ~20 KB per frame), with no raw stream configured. Measured: 30 fps
+    end to end at ~87% of the Zero's CPU, frames ~16 ms old at the hub. A locate or raw
+    download switches the camera to its raw setup for ~1–2.5 s. With the raw stream
+    configured alongside, the Zero maxed out at ~20 fps (hardware_findings.md,
+    2026-11-27). **TODO:** its colours have a cyan centre and magenta edges from the
+    ISP's lens-shading correction, which is tuned for the camera's own lens; fix with a
+    flat lens-shading tuning file;
+  - the frame stamp (`#<frame number> <capture time>` and the frame's age) is drawn by
+    the page from each stream part's headers, no longer into the image (until
+    2026-11-26 it was, at 3.4 ms per frame on the Zero).
   - the MJPEG preview reaches ≈ 2 fps through the tunnel (on the Zero, preview rendering
     takes ~90 ms and JPEG encoding ~105 ms per frame);
   - feeding the hub (2026-11-26): binning a frame takes 31 ms and serializing it 6 ms. At

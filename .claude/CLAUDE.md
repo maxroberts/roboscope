@@ -58,9 +58,11 @@ experimental results are in `documentation/hardware_findings.md`.
 - `uv run python scripts/camera_view.py [--synthetic]`: camera live view and settings in
   the browser, via an SSH tunnel to the camera hub on the 3B+ (`--host
   roboscopeCam.local` for the Zero's own server). Camera architecture: the Zero
-  (`roboscope-camera` system service) captures and serves raw frames to the 3B+ only,
-  over USB; the 3B+'s hub (`systemctl --user` service `roboscope-camera`) renders,
-  locates and serves. With `--mount /dev/ttyACM0` (in its unit) the page's Mount panel
+  (`roboscope-camera` system service) serves the 3B+ only, over USB: by default a
+  hardware-encoded colour JPEG stream at 30 fps ("fast" view), and raw frames for
+  locate or the "raw" view; the 3B+'s hub (`systemctl --user` service
+  `roboscope-camera`) passes the stream through (or renders the raw view), locates
+  and serves. With `--mount /dev/ttyACM0` (in its unit) the page's Mount panel
   steers the mount (`roboscope.mount.jog`); the hub then holds the Uno's port, so
   `systemctl --user stop roboscope-camera` on the 3B+ before scripts that open the Uno
   (mc_bench_test.py etc.). For that supervised tool only, the user lifted the soft

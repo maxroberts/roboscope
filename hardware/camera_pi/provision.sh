@@ -33,6 +33,12 @@
 #        off (with it on, Wi-Fi pings averaged 1.6 s).
 #      - Faster boot: etc/rpi/swap.conf.d/90-roboscope.conf (zram only, no swap file),
 #        etc/cloud/cloud-init.disabled (cloud-init only matters on a fresh card).
+#      - OS maintenance yields to the telescope: usr/local/lib/roboscope/
+#        maintenance-dropin.conf, linked into the .d folder of each maintenance unit
+#        (apt-daily, apt-daily-upgrade, man-db, e2scrub_all, fstrim, dpkg-db-backup,
+#        logrotate). Each run is skipped while the camera server is not idle
+#        (maintenance-ok.py, which fails open), and runs at the lowest CPU and disk
+#        priority otherwise.
 #   3. Validates the sshd config before reloading sshd (a broken config is removed, so
 #      SSH is never left unable to start).
 #   4. Disables Bluetooth (service off now; dtoverlay=disable-bt from the next boot).
@@ -78,6 +84,16 @@ echo "== config files"
     case "$f" in */NetworkManager/system-connections/*) mode=600 ;; esac
     install -D -o root -g root -m "$mode" "rootfs/$f" "/${f#./}"
     echo "  /${f#./}"
+done
+# OS maintenance yields to the telescope (usr/local/lib/roboscope/maintenance-dropin.conf
+# and maintenance-ok.py): link the drop-in into each maintenance unit present here.
+# Linked before the daemon-reload below, which picks them up.
+for u in apt-daily apt-daily-upgrade man-db e2scrub_all fstrim dpkg-db-backup logrotate; do
+    [ -n "$(systemctl list-unit-files "$u.service" --no-legend)" ] || continue
+    mkdir -p "/etc/systemd/system/$u.service.d"
+    ln -sfn /usr/local/lib/roboscope/maintenance-dropin.conf \
+        "/etc/systemd/system/$u.service.d/90-roboscope-maintenance.conf"
+    echo "  maintenance drop-in: $u.service"
 done
 systemctl daemon-reload
 
@@ -180,8 +196,9 @@ if [ -d roboscope_camera ]; then
         || journalctl -u roboscope-camera.service -n 20 --no-pager
 fi
 
-echo "== unattended-upgrades dry run"
-unattended-upgrade --dry-run 2>&1 | grep -E 'Allowed origins|No packages|Packages that will be upgraded' || true
+# No unattended-upgrade dry run here any more: on the Zero it downloads over Wi-Fi and
+# took minutes (2026-11-27). To check what would be upgraded, run on the Pi:
+#   sudo unattended-upgrade --dry-run
 
 # A newer kernel of the running flavour (e.g. -rpi-v6) installed means a reboot is due.
 # The image ships v6/v7/v8 kernels side by side, so compare within the flavour only.

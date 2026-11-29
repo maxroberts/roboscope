@@ -6,10 +6,17 @@ Details:
         camera. Binds 0.0.0.0, but its systemd unit filters IP traffic so only the Zero
         itself (SSH tunnels) and the host Pi's USB address (10.12.194.2) get through.
       - **Host Pi (3B+), `--source remote`** (`roboscope-camera` user service): the
-        *hub*. It fetches frames from the Zero's `/api/raw` over the USB link
-        (`sources.RemoteSource`), and renders the preview, runs locate and serves the
-        UI. Loopback only. This is what roboscope and viewers use, so no viewer
-        depends on the Zero's Wi-Fi or CPU for previews.
+        *hub*. It gets frames from the Zero over the USB link (`sources.RemoteSource`),
+        runs locate and serves the UI. Loopback only. This is what roboscope and
+        viewers use, so no viewer depends on the Zero's Wi-Fi or CPU for previews.
+    Two views (`CameraSettings.view`; sources.py "Views"):
+      - **"fast"** (default): the Zero's hardware-encoded colour JPEGs (640×480, up to
+        `fast_fps`, default 30), read by the hub from the Zero's `/stream` and passed
+        through to viewers unchanged. No stretch or preview_size applies. A locate or
+        raw download makes the Zero switch to raw frames briefly; the stream skips
+        those (it pauses for the switch and RAW_HOLD_S, ~2 s).
+      - **"raw"**: linear frames from the Zero's `/api/raw`, reduced and stretched for
+        display here (`render_preview`), at most preview_fps.
       - **Any machine, `--source synthetic`:** for development and the tests.
     With `--mount DEVICE` (the hub: the Uno at /dev/ttyACM0; or `sim`), the page also
     steers the mount: hold-to-move buttons through /api/mount*, handled by
@@ -42,12 +49,22 @@ Details:
 
     HTTP API (JSON unless noted):
       GET  /                     the browser UI (static/index.html)
-      GET  /stream               multipart MJPEG preview (display-stretched, overlays);
-                                 each part carries X-Seq and X-Wall-Time (the frame's
-                                 capture time, from the camera Pi's clock)
+      GET  /stream               multipart MJPEG preview (fast view: the camera's JPEGs;
+                                 raw view: stretched here; no overlays). Each part
+                                 carries X-Seq, X-Wall-Time (capture time, camera Pi's
+                                 clock), X-Start-Ns, X-Exposure-Us, X-Gain
       GET  /snapshot.jpg         one preview JPEG of the latest frame
+      GET  /stream?type=octet    the same bytes labelled application/octet-stream (the
+                                 page's fetch() reader uses it)
+      POST /api/client_log       {"message", "agent"}: a browser error, written to this
+                                 server's log (rate-limited per message)
+      GET  /api/jpeg             fast view: the next JPEG after `after` (query: after,
+                                 timeout_s, passive=1), with the /stream part headers
       GET  /api/status           camera info, settings, capture fps, frame stats,
-                                 last_error (only while captures are failing)
+                                 last_error (only while captures are failing).
+                                 passive=1: doesn't count as activity (the Pis'
+                                 maintenance check uses it, so asking doesn't wake
+                                 the server from idle mode)
       GET  /api/settings         current CameraSettings
       POST /api/settings         JSON object of changes → new settings (400 if invalid)
       GET  /api/mount            mount status (only with --mount; else 404)
@@ -80,23 +97,26 @@ Details:
     multipart/x-mixed-replace with boundary `frame`, one JPEG per frame shared by all
     viewers, loopback by default, port 0 for a free port, JPEG `--quality`. It differs
     deliberately in three ways:
-      - JPEGs are made only while someone is watching, at most preview_fps, instead of
+      - (Raw view) JPEGs are made only while someone is watching, at most preview_fps, instead of
         on every publish. On the Pi Zero an encode costs ~200 ms, so encoding every
         frame would burn CPU with nobody watching.
       - simplejpeg instead of OpenCV, which is a heavy install on ARMv6.
       - A settings panel instead of forwarding keys and mouse events to the program.
 
-    Display (preview only, never the data):
+    Display (raw view; preview only, never the data):
       - max-pooled down to preview_width, so small stars survive;
       - stretched to 8 bits, either "auto" (0.5th–99.95th percentile of a 1-in-16
         subsample) or "manual" (black/white in analysis ADU), via a lookup table for
-        uint16 frames;
-      - optional crosshair at the image centre, and a box around the last located star;
-      - a frame stamp in the bottom-left corner, "#<seq> <HH:MM:SS.d>" (sequence number
-        and capture wall-clock time on the Pi), drawn with a tiny built-in pixel font
-        (`draw_stamp`). It's in the image itself because neither MJPEG nor the
-        browser exposes which frame is on screen. A viewer can see each update and
-        spot dropped frames even when the image barely changes (no optics).
+        uint16 frames.
+    Logging: the server logs to stderr (the systemd journal on the Pis; on the hub,
+    `journalctl --user -u roboscope-camera`). Besides capture failures and refused
+    POSTs, it logs each stream's opening and closing (client, frames, duration, why),
+    and errors the page reports through /api/client_log.
+    Overlays are drawn by the page, not into the image: it reads /stream itself (fetch,
+    not <img>), so it knows each frame's X-Seq and X-Wall-Time and draws the frame
+    stamp, the crosshair and the box around the last located star (status.last_fix)
+    at screen resolution. Until 2026-11-27 they were drawn into the reduced image and
+    came out blocky when the browser enlarged it.
 """
 
 import argparse
@@ -127,6 +147,7 @@ STATIC = Path(__file__).with_name("static")
 
 
 RAW_REDUCE = (1, 2, 4)              # allowed /api/raw size reductions (per axis)
+CLIENT_LOG_REPEAT_S = 60.0          # client_log: log the same browser message at most this often
 
 
 def max_pool(img: np.ndarray, k: int) -> np.ndarray:
@@ -159,54 +180,12 @@ def _encode_jpeg(gray: np.ndarray, quality: int = 70) -> bytes:
                                   quality=quality, colorspace="GRAY")
 
 
-# 3×5 pixel glyphs for the frame stamp, rows top to bottom ("#" = lit). Only the
-# characters the stamp uses; anything else is drawn as a blank.
-_GLYPHS = {
-    "0": ("###", "#.#", "#.#", "#.#", "###"), "1": (".#.", "##.", ".#.", ".#.", "###"),
-    "2": ("###", "..#", "###", "#..", "###"), "3": ("###", "..#", "###", "..#", "###"),
-    "4": ("#.#", "#.#", "###", "..#", "..#"), "5": ("###", "#..", "###", "..#", "###"),
-    "6": ("###", "#..", "###", "#.#", "###"), "7": ("###", "..#", "..#", "..#", "..#"),
-    "8": ("###", "#.#", "###", "#.#", "###"), "9": ("###", "#.#", "###", "..#", "###"),
-    ":": ("...", ".#.", "...", ".#.", "..."), ".": ("...", "...", "...", "...", ".#."),
-    "#": ("#.#", "###", "#.#", "###", "#.#"),
-}
-_GLYPH_MASKS = {c: np.array([[ch == "#" for ch in row] for row in g]) for c, g in _GLYPHS.items()}
-_SCALED: dict[tuple[str, int], np.ndarray] = {}       # (char, scale) -> enlarged mask
+def render_preview(frame: Frame, s: CameraSettings) -> np.ndarray:
+    """Raw-view display image (uint8) for the browser: reduced and stretched, no overlays.
 
-
-def _scaled_glyph(ch: str, scale: int) -> np.ndarray | None:
-    """The glyph mask for `ch` enlarged to scale×scale pixels per cell (cached), or None."""
-    key = (ch, scale)
-    if key not in _SCALED:
-        mask = _GLYPH_MASKS.get(ch)
-        _SCALED[key] = None if mask is None else mask.repeat(scale, 0).repeat(scale, 1)
-    return _SCALED[key]
-
-
-def draw_stamp(out: np.ndarray, text: str, scale: int = 2) -> None:
-    """Draw `text` in white on a black strip in the bottom-left corner of `out`, in place.
-
-    Each glyph is 3×5 cells of scale×scale pixels with one blank cell between glyphs,
-    plus a one-cell margin. Text that would run past the right edge is cut off.
-    Characters without a glyph are drawn as blanks. Enlarged glyphs are cached, because
-    enlarging them on every frame cost ~40 ms on the Pi Zero.
+    See module notes ("Display"). Overlays (crosshair, star box, frame stamp) are drawn
+    by the page on top of the image, so they stay sharp at any preview size.
     """
-    h, w = out.shape
-    cell, adv = scale, 4 * scale
-    y0 = h - 7 * cell                                      # 5 rows + 1-cell margins
-    if y0 < 0:
-        return
-    out[y0:h, 0:min(w, len(text) * adv + cell)] = 0
-    for i, ch in enumerate(text):
-        x = cell + i * adv
-        big = _scaled_glyph(ch, cell)
-        if big is None or x + 3 * cell > w:
-            continue
-        out[y0 + cell:y0 + 6 * cell, x:x + 3 * cell][big] = 255
-
-
-def render_preview(frame: Frame, s: CameraSettings, fix: dict | None) -> np.ndarray:
-    """Display image (uint8) for the browser; see module notes."""
     img = frame.image
     # Total reduction asked for by preview_size, less what the source already applied
     # (the hub's frames arrive reduced), and at least enough to fit preview_width.
@@ -228,21 +207,6 @@ def render_preview(frame: Frame, s: CameraSettings, fix: dict | None) -> np.ndar
         out = lut[img]
     else:
         out = np.clip((img - lo) * (255.0 / (hi - lo)), 0, 255).astype(np.uint8)
-    h, w = out.shape
-    if s.crosshair:                                        # black/white dots: visible
-        out[h // 2, ::4], out[h // 2, 2::4] = 255, 0       # on any background
-        out[::4, w // 2], out[2::4, w // 2] = 255, 0
-    if fix and fix.get("found") and fix["frame"]["seq"] >= frame.seq - 50:
-        # Box around the last star (sensor px → preview px), kept for ~50 frames.
-        f = frame.scale * k
-        cx, cy = int(fix["x"] / f), int(fix["y"] / f)
-        r = 6
-        y0, y1, x0, x1 = max(cy - r, 0), min(cy + r, h - 1), max(cx - r, 0), min(cx + r, w - 1)
-        out[y0, x0:x1 + 1] = out[y1, x0:x1 + 1] = 255
-        out[y0:y1 + 1, x0] = out[y0:y1 + 1, x1] = 255
-    t = time.localtime(frame.wall_time)
-    draw_stamp(out, f"#{frame.seq} {t.tm_hour:02d}:{t.tm_min:02d}:{t.tm_sec:02d}"
-                    f".{int(frame.wall_time * 10) % 10}")
     return out
 
 
@@ -256,6 +220,7 @@ class CameraServer:
         # /api/mount*. None on the Zero and by default.
         self.mount = mount
         self._last_post_error, self._last_post_error_t = "", 0.0   # log rate limit
+        self._client_msgs: dict[str, tuple[float, int]] = {}    # client_log rate limit
         self.quality = quality                # preview JPEG quality, 0–100
         self.info = source.info()
         self.settings = settings or CameraSettings()
@@ -273,7 +238,7 @@ class CameraServer:
         self.last_activity = time.monotonic()  # any HTTP request
         self.streams = 0                       # open MJPEG viewers
         self.idle = False
-        self._full_waiters = 0                 # requests waiting for a full-size frame
+        self._raw_waiters = 0                  # requests waiting for a raw, full-size frame
         self._demand = (0.0, 0.0)              # (fps, monotonic expiry) from /api/raw
         self._capture_cap: float | None = None # current set_max_fps value
         self.httpd = ThreadingHTTPServer((host, port), _make_handler(self))
@@ -309,8 +274,8 @@ class CameraServer:
                     self.idle = idle
                     self.source.set_idle(idle)
                     log.info("idle mode %s", "on" if idle else "off")
-                if hasattr(self.source, "want_full"):     # RemoteSource: fetch full size
-                    self.source.want_full = self._full_waiters > 0
+                if hasattr(self.source, "want_raw"):      # someone needs a raw frame
+                    self.source.want_raw = self._raw_waiters > 0
                 if hasattr(self.source, "set_max_fps"):   # demand-matched capture
                     fps, until = self._demand
                     cap = (max(1.0, fps * DEMAND_HEADROOM)
@@ -365,9 +330,11 @@ class CameraServer:
     def wait_fresh(self, timeout_s: float, full: bool = False) -> Frame:
         """A frame whose exposure started after this call, taken with current settings.
 
+        Only frames with analysis data count (`has_image`; fast-view JPEG frames don't).
         With `full`, only a frame at the full analysis grid (`reduce == 1`) counts, and
-        while this waits the capture loop asks the source for full-size frames (the
-        hub's preview frames may be reduced). locate and the raw download use this.
+        while this waits the capture loop sets the source's `want_raw`: the hub then
+        fetches full-size raw frames, and in the fast view the camera switches to its
+        raw setup. locate and the raw download use this.
 
         Raises:
             TimeoutError: none arrived within timeout_s.
@@ -376,12 +343,12 @@ class CameraServer:
         deadline = time.monotonic() + timeout_s
         with self.cond:
             if full:
-                self._full_waiters += 1
+                self._raw_waiters += 1
             try:
                 while True:
                     f = self.latest
-                    if (f is not None and f.start_ns >= t_req and self._matches_settings(f)
-                            and (not full or f.reduce == 1)):
+                    if (f is not None and f.has_image and f.start_ns >= t_req
+                            and self._matches_settings(f) and (not full or f.reduce == 1)):
                         return f
                     left = deadline - time.monotonic()
                     if left <= 0 or not self.running:
@@ -389,13 +356,28 @@ class CameraServer:
                     self.cond.wait(left)
             finally:
                 if full:
-                    self._full_waiters -= 1
+                    self._raw_waiters -= 1
 
-    def wait_next(self, after_seq: int, timeout_s: float) -> Frame | None:
+    def wait_next(self, after_seq: int, timeout_s: float, kind: str = "any") -> Frame | None:
+        """The latest frame once one newer than `after_seq` arrives (or the latest on timeout).
+
+        `kind` "image" waits for a frame with analysis data and meanwhile sets
+        `want_raw` (via _raw_waiters), so a fast-view camera switches to raw frames;
+        "jpeg" waits for a fast-view JPEG frame; "any" takes any frame. Callers check the
+        returned frame's seq (and kind) themselves.
+        """
+        def ok(f):
+            return (f is not None and f.seq > after_seq
+                    and (kind == "any" or (f.has_image if kind == "image" else f.jpeg is not None)))
         with self.cond:
-            self.cond.wait_for(lambda: self.latest is not None and self.latest.seq > after_seq
-                               or not self.running, timeout_s)
-            return self.latest
+            if kind == "image":
+                self._raw_waiters += 1
+            try:
+                self.cond.wait_for(lambda: ok(self.latest) or not self.running, timeout_s)
+                return self.latest
+            finally:
+                if kind == "image":
+                    self._raw_waiters -= 1
 
     def locate(self, k_sigma: float = 5.0, min_snr: float = 7.0,
                timeout_s: float | None = None) -> dict:
@@ -415,24 +397,47 @@ class CameraServer:
         return out
 
     def preview_jpeg(self, frame: Frame) -> bytes:
+        """The display JPEG for `frame`: its own JPEG (fast view), else rendered and cached."""
+        if frame.jpeg is not None:
+            return frame.jpeg
         seq, data = self._jpeg_cache
         if seq != frame.seq:
-            data = _encode_jpeg(render_preview(frame, self.settings, self.last_fix),
-                                self.quality)
+            data = _encode_jpeg(render_preview(frame, self.settings), self.quality)
             self._jpeg_cache = (frame.seq, data)
         return data
+
+    def client_log(self, message: str, agent: str, addr: str) -> None:
+        """Write a browser-reported error (POST /api/client_log) to this server's log.
+
+        The page sends its stream failures and script errors here, so they end up in
+        the hub's journal next to the server's own messages. A message repeated within
+        CLIENT_LOG_REPEAT_S is counted, not logged again (the page retries every 2 s).
+        """
+        now = time.monotonic()
+        last, n = self._client_msgs.get(message, (0.0, 0))
+        if now - last < CLIENT_LOG_REPEAT_S:
+            self._client_msgs[message] = (last, n + 1)
+            return
+        more = f" (repeated {n} more times)" if n else ""
+        log.warning("browser %s [%s]: %s%s", addr, agent, message, more)
+        self._client_msgs[message] = (now, 0)
 
     def status(self) -> dict:
         f = self.latest
         frame = None
         if f is not None:
-            bg, noise = frame_stats(f.image)
             frame = {"seq": f.seq, "age_s": round(time.time() - f.wall_time, 2),
                      "exposure_us": f.exposure_us, "gain": round(f.gain, 3),
-                     "scale": f.scale, "reduce": f.reduce, "shape": list(f.image.shape),
-                     "background": round(bg, 1), "noise": round(noise, 2),
-                     "max": float(f.image.max()),
-                     "saturated_fraction": float((f.image >= f.saturation).mean())}
+                     "kind": "image" if f.has_image else "jpeg"}
+            if f.has_image:                        # stats need analysis data
+                bg, noise = frame_stats(f.image)
+                frame.update({"scale": f.scale, "reduce": f.reduce,
+                              "shape": list(f.image.shape),
+                              "background": round(bg, 1), "noise": round(noise, 2),
+                              "max": float(f.image.max()),
+                              "saturated_fraction": float((f.image >= f.saturation).mean())})
+            else:
+                frame["jpeg_bytes"] = len(f.jpeg)
         return {"info": self.info, "settings": self.settings.to_dict(),
                 "fps": round(self.fps, 2), "idle": self.idle, "frame": frame, "last_error": self.last_error,
                 "mount": self.mount is not None,
@@ -447,6 +452,12 @@ def _cpu_temp() -> float | None:
         return int(Path("/sys/class/thermal/thermal_zone0/temp").read_text()) / 1000
     except (OSError, ValueError):
         return None
+
+
+def _frame_headers(f: Frame) -> dict:
+    """Headers that identify a frame: on /stream parts and /api/jpeg responses."""
+    return {"X-Seq": f.seq, "X-Wall-Time": repr(f.wall_time), "X-Start-Ns": f.start_ns,
+            "X-Exposure-Us": f.exposure_us, "X-Gain": f.gain}
 
 
 def _make_handler(srv: CameraServer):
@@ -475,8 +486,8 @@ def _make_handler(srv: CameraServer):
         def do_GET(self):
             url = urlparse(self.path)
             q = {k: v[-1] for k, v in parse_qs(url.query).items()}
-            if not (url.path == "/api/raw" and q.get("passive") == "1"):
-                srv.last_activity = time.monotonic()      # see idle mode
+            if q.get("passive") != "1":                    # passive=1: doesn't count as
+                srv.last_activity = time.monotonic()      # activity (see idle mode)
             try:
                 if url.path in ("/", "/index.html"):
                     self._send(200, (STATIC / "index.html").read_bytes(),
@@ -506,8 +517,8 @@ def _make_handler(srv: CameraServer):
                     timeout = float(q.get("timeout_s", 3 * srv.settings.exposure_ms / 1000 + 5))
                     if "fps" in q:                 # the fetcher's rate: capture to match
                         srv._demand = (float(q["fps"]), time.monotonic() + DEMAND_TTL_S)
-                    f = srv.wait_next(after, timeout)
-                    if f is None or f.seq <= after:
+                    f = srv.wait_next(after, timeout, kind="image")
+                    if f is None or f.seq <= after or not f.has_image:
                         raise TimeoutError("no new frame")
                     k = int(q.get("reduce", 1))
                     if k not in RAW_REDUCE:
@@ -519,13 +530,20 @@ def _make_handler(srv: CameraServer):
                                 "X-Exposure-Us": f.exposure_us, "X-Gain": f.gain,
                                 "X-Saturation": f.saturation, "X-Wall-Time": repr(f.wall_time),
                                 "X-Shape": f"{img.shape[0]},{img.shape[1]}"})
+                elif url.path == "/api/jpeg":
+                    # Next fast-view JPEG after `after` (RemoteSource's idle poll).
+                    after = int(q.get("after", -1))
+                    f = srv.wait_next(after, float(q.get("timeout_s", 10)), kind="jpeg")
+                    if f is None or f.seq <= after or f.jpeg is None:
+                        raise TimeoutError("no new JPEG (is the view 'fast'?)")
+                    self._send(200, f.jpeg, "image/jpeg", _frame_headers(f))
                 elif url.path == "/snapshot.jpg":
                     f = srv.latest or srv.wait_next(-1, 10)
                     if f is None:
                         raise TimeoutError("no frame yet")
                     self._send(200, srv.preview_jpeg(f), "image/jpeg")
                 elif url.path == "/stream":
-                    self._stream()
+                    self._stream(q.get("type") == "octet")
                 elif url.path == "/api/mount" and srv.mount is not None:
                     self._json(srv.mount.status())
                 else:
@@ -547,6 +565,10 @@ def _make_handler(srv: CameraServer):
                     raise ValueError("expected a JSON object")
                 if path == "/api/settings":
                     self._json(srv.update_settings(body).to_dict())
+                elif path == "/api/client_log":
+                    srv.client_log(str(body.get("message", ""))[:500],
+                                   str(body.get("agent", ""))[:120], self.client_address[0])
+                    self._json({"ok": True})
                 elif path == "/api/mount/jog" and m is not None:
                     self._json(m.jog(str(body.get("axis")), int(body.get("direction", 0)),
                                      float(body.get("speed", 0))))
@@ -568,35 +590,61 @@ def _make_handler(srv: CameraServer):
                     srv._last_post_error, srv._last_post_error_t = msg, time.monotonic()
                 self._json({"error": msg}, 409)
 
-        def _stream(self):
+        def _stream(self, octet: bool = False):
+            """Multipart JPEG stream until the client leaves (see the module's API list).
+
+            `octet` labels it application/octet-stream instead of multipart/x-mixed-
+            replace (same bytes): for the page's fetch() reader, because browsers may
+            treat the multipart type specially. Opening and closing are logged (who,
+            frames sent, duration, why it ended).
+            """
             self.send_response(200)
-            self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+            self.send_header("Content-Type", "application/octet-stream" if octet
+                             else "multipart/x-mixed-replace; boundary=frame")
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
-            seq, t_last = -1, 0.0
+            seq, t_last, sent, t0, why = -1, 0.0, 0, time.monotonic(), "server stopped"
+            client = f"{self.client_address[0]} {self.headers.get('User-Agent', '?')[:80]}"
+            log.info("stream opened (%s): %s", "octet" if octet else "multipart", client)
             srv.streams += 1                               # GIL makes += safe enough
             try:
                 while srv.running:
                     f = srv.wait_next(seq, 5.0)
                     if f is None or f.seq == seq:
                         continue
-                    wait = 1.0 / srv.settings.preview_fps - (time.monotonic() - t_last)
+                    fast = srv.settings.view == "fast"
+                    if fast and f.jpeg is None:
+                        # A raw frame taken for a locate in the fast view: skip it rather
+                        # than render it (keeps the stream colour, spares the Zero's CPU).
+                        seq = f.seq
+                        continue
+                    rate = srv.settings.fast_fps if fast else srv.settings.preview_fps
+                    wait = 1.0 / rate - (time.monotonic() - t_last)
                     if wait > 0:
                         time.sleep(wait)
                         f = srv.latest
+                        if fast and f.jpeg is None:
+                            continue
                     seq, t_last = f.seq, time.monotonic()
                     jpg = srv.preview_jpeg(f)
-                    # X-Seq / X-Wall-Time identify the frame (browsers ignore them),
-                    # so a client can measure how old each preview is on arrival.
+                    # The X- headers identify the frame (browsers' <img> ignores them):
+                    # the page draws its stamp from them, and a RemoteSource builds its
+                    # Frame from them.
+                    head = "".join(f"{k}: {v}\r\n" for k, v in _frame_headers(f).items())
                     self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\n"
-                                     + f"X-Seq: {f.seq}\r\nX-Wall-Time: {f.wall_time!r}\r\n"
-                                       f"Content-Length: {len(jpg)}\r\n\r\n".encode()
+                                     + f"{head}Content-Length: {len(jpg)}\r\n\r\n".encode()
                                      + jpg + b"\r\n")
-            except (BrokenPipeError, ConnectionResetError):
-                pass                                       # browser went away
+                    sent += 1
+            except (BrokenPipeError, ConnectionResetError) as e:
+                why = f"client went away ({type(e).__name__})"
+            except Exception as e:                         # a bug: log it, don't hide it
+                why = f"error {type(e).__name__}: {e}"
+                log.exception("stream failed")
             finally:
                 srv.streams -= 1
                 srv.last_activity = time.monotonic()
+                log.info("stream closed after %d frames, %.1f s: %s (%s)",
+                         sent, time.monotonic() - t0, why, client)
 
     return Handler
 

@@ -17,8 +17,11 @@ Details:
       - preview_size: the hub's preview frames arrive reduced, preview_fps is capped at
         the source's limit for that size, and locate and the raw download still get
         full-size frames, with full-accuracy star positions;
-      - demand-matched capture: the upstream caps its capture rate at about the hub's
-        fetch rate, and lifts the cap while someone streams from it directly.
+      - demand-matched capture (raw view): the upstream caps its capture rate at about
+        the hub's fetch rate, and lifts the cap while someone streams from it directly;
+      - the fast view (the fixture's default) through the hub: the hub's frames are the
+        upstream's JPEGs, byte for byte, read from one stream; view and fast_fps reach
+        the upstream; locate and the raw download still work, with full-size frames.
 """
 
 import time
@@ -108,7 +111,8 @@ def test_hub_recovers_from_upstream_restart(chain):
     deadline = time.monotonic() + 5
     while not hub.last_error and time.monotonic() < deadline:
         time.sleep(0.05)
-    assert "refused" in client.status()["last_error"]  # the outage is reported...
+    err = client.status()["last_error"]                # the outage is reported (fast view:
+    assert "refused" in err or "reset" in err or "ended" in err   # the open stream breaks)...
     up2 = CameraServer(SyntheticSource(star_xy=(500.0, 400.0)), "127.0.0.1", port,
                        CameraSettings(exposure_ms=5.0)).start()   # numbering restarts at 1
     try:
@@ -137,6 +141,7 @@ def test_idle_hub_lets_upstream_idle(chain, monkeypatch):
 
 def test_preview_size_reduces_hub_frames_and_caps_fps(chain):
     _, _, _, hub, client = chain
+    client.set(view="raw")                                     # preview_size is raw-view only
     caps = RemoteSource.MAX_PREVIEW_FPS
     s = client.set(preview_size="quarter", preview_fps=30)       # the validation maximum
     assert s["preview_fps"] == caps["quarter"]                 # clamped to the measured limit
@@ -162,13 +167,16 @@ def test_locate_and_raw_download_stay_full_size_with_small_preview(chain):
 
 def test_upstream_capture_matches_hub_demand(chain):
     _, up, up_url, hub, client = chain
+    client.set(view="raw")                                     # the raw feed's fps hint
     client.set(preview_fps=3.0)
     deadline = time.monotonic() + 10
     while up._capture_cap != pytest.approx(3.3) and time.monotonic() < deadline:
         time.sleep(0.05)
     assert up._capture_cap == pytest.approx(3.3)              # 1.1 × the hub's rate
-    time.sleep(2.0)
-    assert 2.5 < up.fps < 4.5                                 # capture follows the cap
+    s0 = up.latest.seq                                        # count frames: up.fps is a
+    time.sleep(2.0)                                           # smoothed average that may
+    rate = (up.latest.seq - s0) / 2.0                         # still be coming down
+    assert 2.5 < rate < 4.5                                   # capture follows the cap
     # Someone streaming from the upstream directly gets its full rate again.
     with urllib.request.urlopen(up_url + "/stream", timeout=10) as r:
         r.read(2000)
@@ -176,3 +184,25 @@ def test_upstream_capture_matches_hub_demand(chain):
         while up._capture_cap is not None and time.monotonic() < deadline:
             time.sleep(0.05)
         assert up._capture_cap is None
+
+
+def test_fast_view_through_hub(chain, monkeypatch):
+    src, up, _, hub, client = chain
+    made = []                                                  # every JPEG the upstream makes
+    real = src._jpeg
+    monkeypatch.setattr(src, "_jpeg", lambda img: made.append(real(img)) or made[-1])
+    client.set(fast_fps=20)
+    deadline = time.monotonic() + 5
+    while up.settings.fast_fps != 20 and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert up.settings.view == "fast" and up.settings.fast_fps == 20
+    f = hub.wait_next(-1, 10, kind="jpeg")
+    assert f.jpeg[:2] == b"\xff\xd8" and not f.has_image
+    assert hub.source._stream is not None                      # one open stream, not polling
+    h = hub.wait_next(f.seq, 5, kind="jpeg")
+    assert h.jpeg in made                                      # passed through, byte for byte
+    x, y = client.locate()                                     # raw frames on demand
+    assert abs(x - 1000) < 0.5 and abs(y - 700) < 0.5
+    img, meta = client.frame()
+    assert img.shape == (486, 648) and meta["scale"] == 4
+    assert hub.wait_next(hub.latest.seq, 10, kind="jpeg").jpeg is not None   # back to JPEGs

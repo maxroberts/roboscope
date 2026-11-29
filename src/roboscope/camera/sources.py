@@ -1,7 +1,7 @@
 """Frame sources for the camera server: the real Pi camera, and a simulated one.
 
 Details:
-    The server (`server.py`) talks to a source through five methods:
+    The server (`server.py`) talks to a source through these methods:
       - `configure(settings)`: apply a `CameraSettings`, reconfiguring the sensor mode
         if it changed;
       - `capture()`: block for the next `Frame`;
@@ -12,8 +12,23 @@ Details:
         fetches, because capturing frames nobody uses cost the Zero ~46% of its CPU at
         10 fps (2026-11-26). PicameraSource and SyntheticSource have it.
       - `now_ns()`: the clock that `Frame.start_ns` uses;
-      - `info()`: a dict describing the camera.
+      - `info()`: a dict describing the camera;
+      - attribute `want_raw` (set by the server's capture loop before each capture): a
+        locate or raw download is waiting for a full-size analysis frame. In the fast
+        view, sources then deliver raw frames until it clears (see "Views" below).
     Only the server's capture thread calls them, so sources need not be thread-safe.
+
+    Views (`CameraSettings.view`):
+      - **"fast"** (default): a colour 640×480 preview, JPEG-compressed by the Zero's
+        hardware encoder from the camera's processed (ISP) stream, at `fast_fps` (default
+        30). These frames carry `Frame.jpeg` and no analysis image: they are for looking
+        only (gamma, auto white balance, sharpening). Exposure and gain still apply.
+        Without a raw stream in the camera setup this costs the Zero ~70% CPU at 30 fps;
+        with one it maxed out at ~20 fps (hardware_findings.md, 2026-11-27 "hardware
+        MJPEG preview"). When `want_raw` is set, the source switches to the raw setup,
+        captures, and switches back RAW_HOLD_S after the last request.
+      - **"raw"**: linear analysis-grid frames (below), rendered for display by the
+        server; the original preview.
 
     `Frame.image` is on the *analysis grid*: the raw Bayer frame with 2×2 cells summed
     (starfind.bin_bayer), uint16, linear, with the black level still in it. `scale`
@@ -23,8 +38,10 @@ Details:
     depend on the mode.
 
     - `PicameraSource` (Pi only; imports picamera2 when constructed). Manual exposure
-      and gain, with AE and AWB off. It reads raw unpacked 10-bit Bayer (SGBRG10), so no
-      ISP processing affects the numbers. Measured on the Pi (2026-11-25, picamera2
+      and gain, with AE off. Raw setup: AWB off, raw unpacked 10-bit Bayer (SGBRG10), so
+      no ISP processing affects the numbers. Fast setup: the full-sensor 1296×972 mode
+      (the same field of view as the raw binned mode), a 640×480 ISP stream with AWB on,
+      hardware MJPEG via picamera2's MJPEGEncoder, no raw stream. Measured on the Pi (2026-11-25, picamera2
       from Trixie):
         - the raw buffer is uint8 (h, 2·w); `.view(uint16)` gives (h, w) with values
           right-aligned, 0..1023, so the 2×2-summed clip level is 4092;
@@ -33,16 +50,20 @@ Details:
         - SensorTimestamp uses CLOCK_BOOTTIME.
     - `SyntheticSource`: one Gaussian star plus background, shot noise and read noise,
       scaled by exposure × gain. Clipped like the real sensor. New settings take effect
-      after a frame of latency, like real hardware. Used by the tests and for running
+      after a frame of latency, like real hardware. In the fast view it JPEG-encodes the
+      same image (grayscale, simple stretch) instead of returning it. Used by the tests and for running
       the server and UI on the host (`--source synthetic`).
     - `RemoteSource`: frames from *another* camera server, fetched from its `/api/raw`
       endpoint. The host Pi (3B+) runs a server with this source (`--source remote`)
       against the camera Zero's server over the USB link. The 3B+ then renders the
       preview, runs locate and serves the UI, and the Zero only captures, bins and sends
-      frames. Details are in the class docstring.
+      frames. In the fast view it reads the Zero's MJPEG stream and passes the JPEGs on.
+      Details are in the class docstring.
 """
 
+import io
 import json
+import threading
 import time
 import urllib.request
 from dataclasses import asdict, dataclass, field
@@ -52,6 +73,10 @@ import numpy as np
 from .starfind import bin_bayer
 
 MODES = ("binned", "full")
+VIEWS = ("fast", "raw")
+FAST_SIZE = (640, 480)          # fast-view JPEG size (4:3, the whole sensor field)
+RAW_HOLD_S = 1.5                # fast view: stay in the raw setup this long after a request
+                                # (the fast stream pauses meanwhile, so keep it short)
 # Preview sizes and their reduction of the analysis grid per axis (max-pooled, so stars
 # survive). Through the hub, frames arrive from the Zero already reduced, which is what
 # lets the preview run faster.
@@ -71,6 +96,8 @@ class CameraSettings:
     preview_fps: float = 2.0               # cap for the MJPEG stream (Pi CPU)
     preview_width: int = 648               # JPEG width for the stream
     preview_size: str = "full"             # "full" | "half" | "quarter" (PREVIEW_SIZES)
+    view: str = "fast"                     # "fast" (colour JPEG) | "raw" (linear); see notes
+    fast_fps: float = 30.0                 # fast-view frame rate (camera and stream)
 
     def updated(self, changes: dict) -> "CameraSettings":
         """A copy with `changes` applied and validated (not clamped; see CameraServer).
@@ -88,6 +115,10 @@ class CameraSettings:
             raise ValueError(f"mode must be one of {MODES}")
         if s.stretch not in ("auto", "manual"):
             raise ValueError("stretch must be 'auto' or 'manual'")
+        if s.view not in VIEWS:
+            raise ValueError(f"view must be one of {VIEWS}")
+        if not 1 <= s.fast_fps <= 30:
+            raise ValueError("fast_fps must be 1-30 (30 measured on the Zero)")
         if s.preview_size not in PREVIEW_SIZES:
             raise ValueError(f"preview_size must be one of {tuple(PREVIEW_SIZES)}")
         # Only reject nonsense here; the server clamps to the camera's actual limits.
@@ -112,7 +143,8 @@ class Frame:
     """One captured frame (see module notes).
 
     Built from either a ready analysis-grid `image`, or a `raw` Bayer array that is
-    binned on first access to `.image` and then cached. Binning lazily matters on the
+    binned on first access to `.image` and then cached, or (fast view) only `jpeg`, a
+    display JPEG with no analysis image (`has_image` is then False). Binning lazily matters on the
     Pi Zero: the capture loop runs continuously, but most frames are never looked at,
     and binning every one kept the CPU saturated (measured 2026-11-25).
     """
@@ -126,6 +158,12 @@ class Frame:
     wall_time: float = field(default_factory=time.time)
     raw: np.ndarray | None = None
     reduce: int = 1            # extra max-pool factor already applied (1 = full grid)
+    jpeg: bytes | None = None  # fast view: the display JPEG (then no image or raw)
+
+    @property
+    def has_image(self) -> bool:
+        """True if this frame has analysis data (raw view, or a raw frame in the fast view)."""
+        return self.image_ is not None or self.raw is not None
 
     @property
     def image(self) -> np.ndarray:
@@ -161,6 +199,7 @@ class SyntheticSource:
         self._t0 = time.monotonic_ns()
         self._min_period_s = 0.0              # from set_max_fps (0 = uncapped)
         self._last_start = 0.0
+        self.want_raw = False                 # set by the server (see module notes)
 
     def now_ns(self) -> int:
         return time.monotonic_ns() - self._t0
@@ -201,17 +240,75 @@ class SyntheticSource:
                + self.rng.normal(0, self.read_noise * scale, (h, w)))
         img = np.clip(adu, 0, self.WHITE).astype(np.uint16)   # like the Pi
         self._seq += 1
-        frame = Frame(img, scale, self._seq, start, s.exposure_ms * 1000, s.gain, self.WHITE)
+        if s.view == "fast" and not self.want_raw:
+            frame = Frame(None, scale, self._seq, start, s.exposure_ms * 1000, s.gain,
+                          self.WHITE, jpeg=self._jpeg(img))
+        else:
+            frame = Frame(img, scale, self._seq, start, s.exposure_ms * 1000, s.gain, self.WHITE)
         if self._pending is not None:
             self._settings, self._pending = self._pending, None
         return frame
+
+    def _jpeg(self, img: np.ndarray) -> bytes:
+        """Fast-view stand-in: the frame stretched black-level..max to 8 bits, as a grayscale JPEG."""
+        import simplejpeg
+
+        top = max(float(img.max()) - self.BLACK, 1.0)
+        g = np.clip((img.astype(np.float32) - self.BLACK) * (255.0 / top), 0, 255).astype(np.uint8)
+        return simplejpeg.encode_jpeg(np.ascontiguousarray(g[:, :, None]), quality=70,
+                                      colorspace="GRAY")
 
     def close(self) -> None:
         pass
 
 
+class _JpegSink(io.BufferedIOBase):
+    """Receives each JPEG from picamera2's MJPEGEncoder (via FileOutput) for PicameraSource.
+
+    picamera2's FileOutput needs an io.BufferedIOBase and calls write() once per encoded
+    frame, from the encoder's thread. The sink keeps only the latest JPEG with a counter
+    and its arrival time, and wakes `PicameraSource.capture`.
+    """
+
+    def __init__(self):
+        super().__init__()
+        self.cond = threading.Condition()
+        self.seq, self.data, self.t_ns, self.wall = 0, b"", 0, 0.0
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, buf) -> int:
+        with self.cond:
+            self.data = bytes(buf)
+            self.seq += 1
+            self.t_ns = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+            self.wall = time.time()
+            self.cond.notify_all()
+        return len(buf)
+
+
 class PicameraSource:
-    """The Pi camera through picamera2: manual exposure, unpacked raw Bayer frames."""
+    """The Pi camera through picamera2, with a raw setup and a fast (hardware MJPEG) setup.
+
+    The two camera setups (see module notes, "Views"):
+      - raw: still configuration, raw SGBRG10 at RAW_SIZES[mode], an unused small main
+        stream, AWB off. `capture()` returns raw Bayer frames (binned lazily).
+      - fast: video configuration, the 1296×972 sensor mode forced (full field), a
+        FAST_SIZE YUV420 main stream with AWB on, hardware-encoded by MJPEGEncoder into a
+        `_JpegSink`; no raw stream. `capture()` returns the next JPEG as a Frame with
+        `jpeg` set. Exposure and gain come from the settings; the frame's exposure,
+        gain and start time are the commanded values and the JPEG's arrival time, not
+        per-frame metadata (good enough for display; never used for measurement).
+    TODO (user, 2026-11-27): the fast view's colour has a cyan centre and magenta edges.
+    The ISP's lens-shading correction (ALSC) is tuned for the camera module's own lens,
+    not the telescope. Fix with a tuning file whose lens-shading tables are flat
+    (hardware_findings.md, "fast view (hardware MJPEG) in service").
+    In the fast view, `want_raw` (set by the server) switches to the raw binned setup
+    until RAW_HOLD_S after the last request, then back. A switch stops and restarts the
+    camera, and new controls apply ~3 frames later, so the first raw frame after a
+    switch takes a few frame times (locate waits for a fresh, matching frame anyway).
+    """
 
     RAW_SIZES = {"binned": (1296, 972), "full": (2592, 1944)}
 
@@ -220,11 +317,15 @@ class PicameraSource:
 
         self.cam = Picamera2()
         self.props = self.cam.camera_properties
-        self._mode = None
+        self._setup = None                    # ("raw", mode) | ("fast", "binned")
         self._settings: CameraSettings | None = None
         self._idle = False
-        self._max_fps: float | None = None    # from set_max_fps (None: MIN_FRAME_US)
+        self._max_fps: float | None = None    # from set_max_fps (None: no extra cap)
         self._seq = 0
+        self._sink = _JpegSink()
+        self._sink_seq = 0                    # last JPEG returned by capture()
+        self._raw_until = 0.0                 # fast view: stay raw until (monotonic)
+        self.want_raw = False                 # set by the server (see module notes)
         self.white = 1023 * 4                 # 10-bit clip × 4 pixels per 2×2 cell
 
     def now_ns(self) -> int:
@@ -236,7 +337,7 @@ class PicameraSource:
     # exposure, so those values can't be used for clamping.
     EXPOSURE_MS_RANGE = (0.13, 3066.985)
     GAIN_RANGE = (1.0, 63.9375)
-    MIN_FRAME_US = 100_000              # ≤ 10 fps; see configure()
+    MIN_FRAME_US = 100_000              # raw setup: ≤ 10 fps; see _apply_controls()
     IDLE_FRAME_US = 1_000_000           # 1 fps while nobody is using the camera
 
     def info(self) -> dict:
@@ -246,21 +347,43 @@ class PicameraSource:
                 "gain_range": list(self.GAIN_RANGE)}
 
     def configure(self, settings: CameraSettings) -> None:
-        if settings.mode != self._mode:
-            if self._mode is not None:
-                self.cam.stop()
-            cfg = self.cam.create_still_configuration(
-                main={"size": (320, 240), "format": "YUV420"},   # unused but required
-                raw={"size": self.RAW_SIZES[settings.mode], "format": "SGBRG10"},
-                buffer_count=2)
-            self.cam.configure(cfg)
-            self._mode = settings.mode
-            self.cam.start()
         self._settings = settings
+        want = ("fast", "binned") if settings.view == "fast" else ("raw", settings.mode)
+        if want != self._setup:
+            self._switch(want)
         self._apply_controls()
 
+    def _switch(self, setup: tuple) -> None:
+        """Stop the camera (and encoder) and start it in `setup` (see the class notes)."""
+        from picamera2.encoders import MJPEGEncoder, Quality
+        from picamera2.outputs import FileOutput
+
+        if self._setup is not None:
+            if self._setup[0] == "fast":
+                self.cam.stop_recording()     # stops the encoder and the camera
+            else:
+                self.cam.stop()
+        if setup[0] == "fast":
+            cfg = self.cam.create_video_configuration(
+                main={"size": FAST_SIZE, "format": "YUV420"},
+                sensor={"output_size": self.RAW_SIZES["binned"], "bit_depth": 10},
+                buffer_count=4)
+            self.cam.configure(cfg)
+            self._setup = setup
+            self._apply_controls()
+            self.cam.start_recording(MJPEGEncoder(), FileOutput(self._sink),
+                                     quality=Quality.MEDIUM)
+        else:
+            cfg = self.cam.create_still_configuration(
+                main={"size": (320, 240), "format": "YUV420"},   # unused but required
+                raw={"size": self.RAW_SIZES[setup[1]], "format": "SGBRG10"},
+                buffer_count=2)
+            self.cam.configure(cfg)
+            self._setup = setup
+            self.cam.start()
+
     def set_max_fps(self, fps: float | None) -> None:
-        """Cap the capture rate at `fps` (None: back to 1/MIN_FRAME_US = 10 fps).
+        """Cap the capture rate at `fps` (None: no extra cap).
 
         Takes effect like other controls, about 3 frames later. Only re-applies the
         controls when the cap actually changes.
@@ -278,27 +401,42 @@ class PicameraSource:
 
     def _apply_controls(self) -> None:
         settings = self._settings
+        fast = self._setup is not None and self._setup[0] == "fast"
         exp_us = int(settings.exposure_ms * 1000)
-        # Frame period: the exposure, but never shorter than MIN_FRAME_US (or
-        # IDLE_FRAME_US when idle). Uncapped, the binned mode ran at ~15 fps and the
-        # Zero's CPU was saturated by capture alone, which slowed every locate.
-        floor = self.IDLE_FRAME_US if self._idle else self.MIN_FRAME_US
-        if self._max_fps and not self._idle:  # set_max_fps: slower than 10 fps
+        # Frame period: the exposure, but never shorter than the setup's floor: raw
+        # MIN_FRAME_US (uncapped, the binned mode ran at ~15 fps and the Zero's CPU was
+        # saturated by capture alone, which slowed every locate); fast 1/fast_fps.
+        # IDLE_FRAME_US when idle; set_max_fps can slow it further.
+        floor = int(1e6 / settings.fast_fps) if fast else self.MIN_FRAME_US
+        if self._idle:
+            floor = self.IDLE_FRAME_US
+        elif self._max_fps:
             floor = max(floor, int(1e6 / self._max_fps))
         period = max(exp_us, floor)
         self.cam.set_controls({
-            "AeEnable": False, "AwbEnable": False,
+            "AeEnable": False, "AwbEnable": fast,
             "ExposureTime": exp_us, "AnalogueGain": float(settings.gain),
-            "FrameDurationLimits": (period, period + 20_000)})
+            "FrameDurationLimits": (period, period + (0 if fast else 20_000))})
 
     def capture(self) -> Frame:
+        s = self._settings
+        if s.view == "fast":                  # raw frames only while someone needs them
+            now = time.monotonic()
+            if self.want_raw:
+                self._raw_until = now + RAW_HOLD_S
+            want = ("raw", "binned") if now < self._raw_until else ("fast", "binned")
+            if want != self._setup:
+                self._switch(want)
+                self._apply_controls()
+        if self._setup[0] == "fast":
+            return self._capture_jpeg()
         req = self.cam.capture_request()
         try:
             md = req.get_metadata()
             raw = req.make_array("raw")
         finally:
             req.release()
-        w = self.RAW_SIZES[self._mode][0]
+        w = self.RAW_SIZES[self._setup[1]][0]
         self._seq += 1
         exp_us = float(md.get("ExposureTime", 0))
         # SensorTimestamp is CLOCK_BOOTTIME ns (checked on the Pi, 2026-11-25). Whether it
@@ -306,12 +444,29 @@ class PicameraSource:
         # exposure: this never calls a frame fresher than it is, and at worst a fresh
         # frame waits one more frame time.
         start = int(md["SensorTimestamp"]) - int(exp_us * 1000)
-        return Frame(None, 2 if self._mode == "full" else 4, self._seq, start, exp_us,
+        return Frame(None, 2 if self._setup[1] == "full" else 4, self._seq, start, exp_us,
                      float(md.get("AnalogueGain", 0)), self.white,
                      raw=raw.view(np.uint16)[:, :w])     # binned lazily, see Frame
 
+    def _capture_jpeg(self) -> Frame:
+        """The next JPEG from the encoder (blocks up to 3 frame periods + 5 s)."""
+        s = self._settings
+        timeout = 3 * max(s.exposure_ms / 1000, 1 / s.fast_fps, 1.0 if self._idle else 0) + 5
+        with self._sink.cond:
+            if not self._sink.cond.wait_for(lambda: self._sink.seq > self._sink_seq, timeout):
+                raise TimeoutError("no JPEG from the encoder")
+            self._sink_seq = self._sink.seq
+            data, t_ns, wall = self._sink.data, self._sink.t_ns, self._sink.wall
+        self._seq += 1
+        exp_us = s.exposure_ms * 1000
+        return Frame(None, 4, self._seq, t_ns - int(exp_us * 1000), exp_us, s.gain, self.white,
+                     wall_time=wall, jpeg=data)
+
     def close(self) -> None:
-        self.cam.stop()
+        if self._setup is not None and self._setup[0] == "fast":
+            self.cam.stop_recording()
+        else:
+            self.cam.stop()
         self.cam.close()
 
 
@@ -331,10 +486,19 @@ class RemoteSource:
             `max_preview_fps(size)` (MAX_PREVIEW_FPS, measured on the Zero).
           - Each active fetch also sends `fps=<preview_fps>`, so the upstream caps its
             capture rate to match (demand-matched capture, server.py).
-        - **Full frames on demand:** while the server sets `want_full` (a locate or a raw
-          download is waiting for a fresh full-resolution frame), fetches are full size
-          (k=1) and unpaced. So star positions keep full accuracy whatever the preview
-          size.
+        - **Fast view** (`view == "fast"`): it keeps one MJPEG stream open to the
+          upstream's `/stream` and returns each part as a Frame with `jpeg` (no image),
+          so the hub passes the Zero's JPEGs through without decoding. Each part's
+          headers carry the frame's sequence number, start time, exposure, gain and
+          wall time. While idle it closes the stream and fetches single JPEGs from
+          `/api/jpeg` with `passive=1` every idle_pull_s, so the Zero can idle too.
+          Stream parts don't update the clock offset (see now_ns below): a part may sit
+          in buffers before it is read, which would make the bound unsafe.
+        - **Full frames on demand:** while the server sets `want_raw` (a locate or a raw
+          download is waiting for a fresh full-resolution frame), fetches are raw
+          `/api/raw` at full size (k=1) and unpaced, in either view (the Zero then
+          switches to its raw setup by itself). So star positions keep full accuracy
+          whatever the preview size or view.
         - Frames get this source's own sequence numbers (1, 2, 3, …), because the
           upstream's restart from 1 whenever its server restarts. That would stall
           `wait_next` and MJPEG viewers here.
@@ -347,8 +511,9 @@ class RemoteSource:
           server's settings.
         - While idle, it fetches with `passive=1`, which doesn't count as activity
           upstream, so the Zero can drop to its own idle frame rate.
-        - `configure()` forwards only the sensor settings (mode, exposure_ms, gain) to
-          the upstream's `/api/settings`. Display settings stay with this server.
+        - `configure()` forwards only the sensor settings (mode, exposure_ms, gain, view,
+          fast_fps) to the upstream's `/api/settings`. Display settings stay with this
+          server.
         - `now_ns()` estimates the upstream's clock (which `Frame.start_ns` uses) from
           the `X-Now-Ns` header of each response, as a safe upper bound:
           upstream_now - local_send_time. A frame is therefore never judged fresher
@@ -362,7 +527,7 @@ class RemoteSource:
     malformed response. The server's capture loop logs them and retries after 1 s.
     """
 
-    SENSOR_KEYS = ("mode", "exposure_ms", "gain")
+    SENSOR_KEYS = ("mode", "exposure_ms", "gain", "view", "fast_fps")
     # Highest preview rate per preview size that the Zero sustains while feeding this
     # source over USB (binned mode), with demand-matched capture. Measured 2026-11-26
     # from the 3B+, each rate in isolation and twice (hardware_findings.md, "preview size
@@ -376,7 +541,8 @@ class RemoteSource:
     def __init__(self, base_url: str, idle_pull_s: float = 1.0, timeout_s: float = 10.0):
         self.base_url = base_url.rstrip("/")
         self.idle_pull_s, self.timeout_s = idle_pull_s, timeout_s
-        self.want_full = False                # set by the server's capture loop
+        self.want_raw = False                 # set by the server's capture loop
+        self._stream = None                   # open upstream /stream response (fast view)
         self._seq = 0                         # this source's frame numbers
         self._up_seq = -1                     # last upstream seq fetched (-1: take latest)
         self._idle = False
@@ -425,7 +591,10 @@ class RemoteSource:
 
     def capture(self) -> Frame:
         s = self._settings or CameraSettings()
-        full = self.want_full
+        if s.view == "fast" and not self.want_raw:
+            return self._capture_fast(s)
+        self._close_stream()
+        full = self.want_raw
         if not full:                          # a waiting locate isn't held back by pacing
             period = self.idle_pull_s if self._idle else 1.0 / s.preview_fps
             wait = self._last_pull + period - time.monotonic()
@@ -455,5 +624,62 @@ class RemoteSource:
                      float(h["X-Exposure-Us"]), float(h["X-Gain"]), float(h["X-Saturation"]),
                      wall_time=float(h["X-Wall-Time"]), reduce=int(h.get("X-Reduce", 1)))
 
+    def _capture_fast(self, s: CameraSettings) -> Frame:
+        """Next fast-view JPEG: from the open stream, or (idle) one passive /api/jpeg fetch."""
+        wait_s = 3 * max(s.exposure_ms / 1000, 1 / s.fast_fps) + 5
+        try:
+            if self._resend and self._settings is not None:
+                self.configure(self._settings)
+            if self._idle:
+                self._close_stream()
+                wait = self._last_pull + self.idle_pull_s - time.monotonic()
+                if wait > 0:
+                    time.sleep(wait)
+                self._last_pull = time.monotonic()
+                q = f"/api/jpeg?after={self._up_seq}&timeout_s={wait_s:g}&passive=1"
+                with self._get(q, wait_s + self.timeout_s) as r:
+                    h = {k.lower(): v for k, v in r.headers.items()}
+                    data = r.read()
+            else:
+                if self._stream is None:
+                    self._stream = urllib.request.urlopen(self.base_url + "/stream",
+                                                          timeout=wait_s + self.timeout_s)
+                h, data = self._read_part()
+            self._up_seq = int(h["x-seq"])
+        except Exception:
+            self._close_stream()
+            self._up_seq = -1                 # upstream restarted or link dropped
+            self._resend = True
+            raise
+        self._seq += 1
+        return Frame(None, 4, self._seq, int(h["x-start-ns"]), float(h["x-exposure-us"]),
+                     float(h["x-gain"]), 4092.0, wall_time=float(h["x-wall-time"]), jpeg=data)
+
+    def _read_part(self) -> tuple[dict, bytes]:
+        """One multipart part from the open stream: (lower-cased headers, body)."""
+        h = {}
+        while True:
+            line = self._stream.readline()
+            if not line:
+                raise ConnectionError("upstream stream ended")
+            line = line.strip()
+            if not line:
+                if h:                         # blank line after the part headers
+                    break
+                continue                      # the CRLF that ends the previous part
+            if line.startswith(b"--"):        # boundary
+                continue
+            k, _, v = line.decode("latin-1").partition(":")
+            h[k.strip().lower()] = v.strip()
+        return h, self._stream.read(int(h["content-length"]))
+
+    def _close_stream(self) -> None:
+        if self._stream is not None:
+            try:
+                self._stream.close()
+            except OSError:
+                pass
+            self._stream = None
+
     def close(self) -> None:
-        pass
+        self._close_stream()
