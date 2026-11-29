@@ -126,7 +126,8 @@ macOS and Linux). Wi-Fi stays up for management and updates.
     end to end at ~87% of the Zero's CPU, frames ~16 ms old at the hub. A locate or raw
     download switches the camera to its raw setup for ~1–2.5 s. With the raw stream
     configured alongside, the Zero maxed out at ~20 fps (hardware_findings.md,
-    2026-11-27). Its lens shading is flat by default; see "Lens shading" below;
+    2026-11-27). Its colour shading is corrected with measured tables by default; see
+    "Lens shading" below;
   - the frame stamp (`#<frame number> <capture time>` and the frame's age) is drawn by
     the page from each stream part's headers, no longer into the image (until
     2026-11-26 it was, at 3.4 ms per frame on the Zero).
@@ -164,23 +165,37 @@ macOS and Linux). Wi-Fi stays up for management and updates.
   temperature, and an adaptive part that adjusts them from the image. They are gains
   per region, so they can't correct chromatic aberration (colours focusing at
   different places), which needs light moved, not scaled.
-- **Why it's wrong here:** the stock tables were measured with the module's own lens,
-  which is removed at the telescope's prime focus. At f/6.5 light reaches every pixel
-  nearly straight on, so the pattern they undo isn't there and the correction itself
-  becomes the error: corners brightened up to 2.26× (applied at
-  `luminance_strength` 0.5, so ~1.6×), red raised towards the edges (4–15% depending
-  on colour temperature) and blue raised in the centre (~9–11%). Auto white balance
-  then shifts the whole frame, so the centre looks cyan and the edges magenta.
-- **What the server does:** `lens_shading` = "flat" (default) opens the camera with a
-  copy of that file made by `sources.flatten_lens_shading`: each colour table replaced
-  by its own average (kept because white balance was tuned with it), luminance 1.0,
-  adaptive off (`n_iter` 0). "stock" uses the file unchanged. The page's "Lens
-  shading" control switches; the camera closes and reopens (the stream pauses
-  1.2–1.5 s, measured 2026-11-29). No file on the Pi changes. The raw view and locate
-  don't use the ISP and are unaffected either way.
-- **Checked:** libcamera logs which file each open uses (`journalctl -u
-  roboscope-camera | grep "Using tuning"`): the stock path, or a `/tmp/tmp…` copy for
-  flat. At startup it shows stock then flat (the server learns the model from a stock
-  open first). **Not yet checked:** the colour itself; the test frames were dark.
+- **What we found (2026-11-29, hardware_findings.md):** the fast view's green centre
+  and magenta edges are **already in the raw sensor data**: red/green rises 1.31× and
+  blue/green 1.37× from centre to edge (up to 1.41× and 1.55× in the corners), centred
+  on the sensor and fixed in the frame when the scene moves. The stock tables were not
+  the cause (an earlier version of this note said they were); they mainly brighten the
+  edges (corners up to 2.26× at `luminance_strength` 0.5). The likely cause is the
+  sensor's microlenses, made for the steep light of the module's lens, under the
+  telescope's near-straight light (not tested). Brightness falloff could not be
+  measured from the scene used (it followed the scene's lighting).
+- **What the server does (`lens_shading`, page control "Lens shading"):**
+  - "measured" (default): tables from that measurement (`lens_shading_ng102.json` in
+    the camera package, made by `scripts/flat_field_fit.py` from
+    `scripts/flat_field_run.sh` captures), which lower red and blue towards the
+    edges to match the centre. libcamera divides each colour table by its own
+    minimum, so this comes out as red and blue raised in the centre; the server
+    therefore also scales the AWB colour-temperature curve by that boost
+    (×1.40 red, ×1.52 blue), or the whole frame turns purple. Luminance 1.0,
+    adaptive off;
+  - "flat": no correction across the frame (each colour table its own average);
+  - "stock": the file as shipped (for the module's own lens).
+  A change closes and reopens the camera (the stream pauses 1.2–1.5 s). No file on
+  the Pi changes. The raw view and locate don't use the ISP and are unaffected.
+- **Checked on the scene (2026-11-29):** with "measured", red/green and blue/green are
+  even across the frame (0.64–0.66 and 0.77–0.79, centre to edge), against 0.75 →
+  1.11 and 0.71 → 1.14 with "flat". libcamera logs which file each open uses
+  (`journalctl -u roboscope-camera | grep "Using tuning"`).
+- **Limits:** the overall tint is auto white balance's choice: on a scene that is
+  almost all green it picked ~3600 K and the image looked a little teal. The tables
+  were measured in one light (morning daylight through a window) and are used at
+  every colour temperature; if part of the pattern depends on the light (e.g. infrared),
+  they will fit less well in other light. Re-measure with `scripts/flat_field_run.sh`
+  (best on an evenly lit target, which would also allow a brightness table).
 - Chromatic aberration from the telescope's own objective (coloured halos round bright
   stars, if it is an achromat) is separate and untouched by either setting.

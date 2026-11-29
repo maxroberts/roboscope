@@ -42,7 +42,8 @@ Details:
       no ISP processing affects the numbers. Fast setup: the full-sensor 1296×972 mode
       (the same field of view as the raw binned mode), a 640×480 ISP stream with AWB on,
       hardware MJPEG via picamera2's MJPEGEncoder, no raw stream. The ISP's lens-shading
-      tables are flat by default (`lens_shading`, `flatten_lens_shading`); changing that
+      tables correct the colour shading measured through the telescope by default
+      (`lens_shading`, `flatten_lens_shading`, lens_shading_ng102.json); changing that
       reopens the camera. Measured on the Pi (2026-11-25, picamera2
       from Trixie):
         - the raw buffer is uint8 (h, 2·w); `.view(uint16)` gives (h, w) with values
@@ -72,6 +73,7 @@ import threading
 import time
 import urllib.request
 from dataclasses import asdict, dataclass, field
+from pathlib import Path
 
 import numpy as np
 
@@ -79,7 +81,11 @@ from .starfind import bin_bayer
 
 MODES = ("binned", "full")
 VIEWS = ("fast", "raw")
-LENS_SHADING = ("flat", "stock")  # fast view's ISP lens-shading tables; see flatten_lens_shading
+# Fast view's ISP lens-shading tables (see flatten_lens_shading): "measured" corrects
+# the colour shading measured through the telescope (MEASURED_SHADING), "flat" applies
+# no correction across the frame, "stock" is the file as shipped (for the module's lens).
+LENS_SHADING = ("measured", "flat", "stock")
+MEASURED_SHADING = Path(__file__).with_name("lens_shading_ng102.json")
 FAST_SIZE = (640, 480)          # fast-view JPEG size (4:3, the whole sensor field)
 RAW_HOLD_S = 1.5                # fast view: stay in the raw setup this long after a request
                                 # (the fast stream pauses meanwhile, so keep it short)
@@ -104,7 +110,7 @@ class CameraSettings:
     preview_size: str = "full"             # "full" | "half" | "quarter" (PREVIEW_SIZES)
     view: str = "fast"                     # "fast" (colour JPEG) | "raw" (linear); see notes
     fast_fps: float = 30.0                 # fast-view frame rate (camera and stream)
-    lens_shading: str = "flat"             # fast view: "flat" (telescope) | "stock" tables
+    lens_shading: str = "measured"         # fast view: "measured" | "flat" | "stock" tables
 
     def updated(self, changes: dict) -> "CameraSettings":
         """A copy with `changes` applied and validated (not clamped; see CameraServer).
@@ -297,29 +303,46 @@ class _JpegSink(io.BufferedIOBase):
         return len(buf)
 
 
-def flatten_lens_shading(tuning: dict) -> dict:
-    """A copy of a libcamera Raspberry Pi tuning dict with lens shading made spatially flat.
+def flatten_lens_shading(tuning: dict, shape: dict | None = None) -> dict:
+    """A copy of a libcamera Raspberry Pi tuning dict with our own lens-shading tables.
 
     Why: the stock tables in the sensor's tuning file (e.g. ov5647.json) correct the
-    camera module's own lens. At the telescope's prime focus that lens is gone, so they
-    put a cyan-centre, magenta-edge cast and bright edges on the ISP image (the fast
-    view). Used by PicameraSource for `lens_shading="flat"`.
+    camera module's own lens, which is gone at the telescope's prime focus (they mainly
+    brighten the edges). The colour cast seen in the fast view (green centre, magenta
+    edges) is a different, fixed pattern already present in the raw data: red and blue
+    rise ~1.3-1.4x relative to green from centre to edge (measured 2026-11-29,
+    hardware_findings.md). Used by PicameraSource for `lens_shading` "flat" (shape
+    None) and "measured" (shape from MEASURED_SHADING, made by
+    scripts/flat_field_fit.py).
 
-    What changes, in the "rpi.alsc" algorithm only:
-      - each colour table (calibrations_Cr / calibrations_Cb, one per colour
-        temperature) is replaced by its own mean everywhere. The overall chroma gain at
-        each colour temperature stays as tuned, because auto white balance was tuned
-        together with it; only the variation across the frame goes;
-      - luminance_lut is set to 1.0 everywhere (no edge brightening);
-      - n_iter = 0: the adaptive correction, which would re-learn a pattern from the
-        image, is off.
+    What changes:
+      - rpi.alsc: each colour table (calibrations_Cr / calibrations_Cb, one per colour
+        temperature) becomes its own mean, times `shape["cr"]` / `shape["cb"]` if given
+        (correction factors, one per table cell; the measured ones are 1 at the frame
+        centre and lower towards the edges). The same shape is used at every colour
+        temperature (it was measured in one light);
+      - rpi.alsc: luminance_lut is set to 1.0 everywhere (no edge brightening), and
+        n_iter = 0 (the adaptive correction, which would re-learn a pattern from the
+        image, is off);
+      - with a shape only, rpi.awb: the ct_curve's r and b are multiplied by the boost
+        libcamera gives the frame centre (`_centre_boost`). Why: libcamera divides each
+        colour table by its own minimum, per channel (alsc.cpp compensateLambdasForCal,
+        read 2026-11-29), so a table's level is lost: the measured shape (lowest at the
+        edges) raises red and blue in the centre by centre/min instead of lowering them
+        at the edges. AWB only moves along its colour-temperature curve, so it can't
+        undo that, and the whole frame turned purple (2026-11-29). Scaling the curve
+        tells AWB that grey now reads that much redder and bluer. Flat tables need no
+        change (libcamera makes them all 1 either way).
     Everything else in the file is kept.
 
     Args:
         tuning: a version-2 tuning dict ({"version": 2.0, "algorithms": [{name: {...}}]}),
             e.g. from `Picamera2.load_tuning_file`. Not modified.
+        shape: None (flat), or {"cr": [...], "cb": [...]} with one factor per table cell
+            in the tables' order (row-major, 16x12 = 192 for the OV5647 file).
     Raises:
-        ValueError: the tuning has no "rpi.alsc" algorithm.
+        ValueError: the tuning has no "rpi.alsc" algorithm, or a shape's length doesn't
+            match the tables.
     """
     t = copy.deepcopy(tuning)
     for algo in t.get("algorithms", []):
@@ -327,14 +350,44 @@ def flatten_lens_shading(tuning: dict) -> dict:
         if alsc is None:
             continue
         alsc["n_iter"] = 0
-        for key in ("calibrations_Cr", "calibrations_Cb"):
+        for key, name in (("calibrations_Cr", "cr"), ("calibrations_Cb", "cb")):
             for cal in alsc.get(key, []):
-                mean = sum(cal["table"]) / len(cal["table"])
-                cal["table"] = [round(mean, 4)] * len(cal["table"])
+                n = len(cal["table"])
+                mean = sum(cal["table"]) / n
+                factors = shape[name] if shape else [1.0] * n
+                if len(factors) != n:
+                    raise ValueError(f"shape {name} has {len(factors)} cells, table has {n}")
+                cal["table"] = [round(mean * f, 4) for f in factors]
         if "luminance_lut" in alsc:
             alsc["luminance_lut"] = [1.0] * len(alsc["luminance_lut"])
+        if shape:
+            _scale_awb_curve(t, _centre_boost(shape["cr"]), _centre_boost(shape["cb"]))
         return t
     raise ValueError("tuning has no rpi.alsc algorithm")
+
+
+def _centre_boost(factors: list) -> float:
+    """Gain libcamera applies at the frame centre after dividing a table by its minimum.
+
+    The centre is the mean of the 4 central cells for a 16x12 table (192 values, row-
+    major), else the mean of all cells (small test tables).
+    """
+    if len(factors) == 192:
+        centre = sum(factors[r * 16 + c] for r in (5, 6) for c in (7, 8)) / 4
+    else:
+        centre = sum(factors) / len(factors)
+    return centre / min(factors)
+
+
+def _scale_awb_curve(tuning: dict, r_scale: float, b_scale: float) -> None:
+    """Multiply r and b of the rpi.awb ct_curve ([ct, r, b, ct, r, b, ...]) in place."""
+    for algo in tuning.get("algorithms", []):
+        awb = algo.get("rpi.awb")
+        if awb and "ct_curve" in awb:
+            c = awb["ct_curve"]
+            for i in range(0, len(c), 3):
+                c[i + 1] = round(c[i + 1] * r_scale, 5)
+                c[i + 2] = round(c[i + 2] * b_scale, 5)
 
 
 class PicameraSource:
@@ -351,9 +404,10 @@ class PicameraSource:
         per-frame metadata (good enough for display; never used for measurement).
     Lens shading (`settings.lens_shading`, fast view only; raw frames bypass it): the
     ISP's tuning is fixed when the camera is opened, so a change closes the camera and
-    opens it again (`_open`) with either the stock tuning file ("stock") or a copy made
-    flat by `flatten_lens_shading` ("flat", the default: the stock tables are for the
-    module's own lens and put a cyan-centre, magenta-edge cast on the telescope image).
+    opens it again (`_open`) with the stock tuning file ("stock"), or a copy made by
+    `flatten_lens_shading`: "measured" (the default; corrects the fixed colour shading
+    measured through the telescope, MEASURED_SHADING) or "flat" (no correction across
+    the frame).
     In the fast view, `want_raw` (set by the server) switches to the raw binned setup
     until RAW_HOLD_S after the last request, then back. A switch stops and restarts the
     camera, and new controls apply ~3 frames later, so the first raw frame after a
@@ -402,8 +456,10 @@ class PicameraSource:
             self.cam.close()
             self._setup = None
         tuning = None                         # None: the sensor's stock tuning file
-        if shading == "flat":
-            tuning = flatten_lens_shading(Picamera2.load_tuning_file(f"{self._model}.json"))
+        if shading in ("flat", "measured"):
+            shape = json.loads(MEASURED_SHADING.read_text()) if shading == "measured" else None
+            tuning = flatten_lens_shading(Picamera2.load_tuning_file(f"{self._model}.json"),
+                                          shape)
         self.cam = Picamera2(tuning=tuning)
         self.props = self.cam.camera_properties
         self._model = self.props["Model"]

@@ -50,6 +50,11 @@ experimental results are in `documentation/hardware_findings.md`.
 - `scripts/deploy_host_pi.sh [--code-only] [host] [camera_host]`: provision the 3B+
   from `hardware/host_pi/` (sudo password prompt), link it to the Zero, sync the repo
   to `~/roboscope` there and `uv sync`. `--code-only` syncs code only.
+- `scripts/flat_field_run.sh [host_pi] [camera_host]` then `uv run python
+  scripts/flat_field_fit.py data/flat_field_<date>`: re-measure the camera's fixed
+  colour shading (moves the mount up to ±0.3° az / ±0.2° alt through the hub, guarded
+  to 0.5°; stops the Zero's camera server for a few minutes) and rewrite
+  `src/roboscope/camera/lens_shading_ng102.json`; then redeploy the camera Pi.
 - `scripts/upgrade_pis.sh [host_pi] [camera_host]`: OS upgrade on both Pis (sudo
   password once, or on stdin; the Zero via the 3B+). Automatic upgrades are off on both
   (user's choice, 2026-11-29); logins and the camera page warn after 30 days.

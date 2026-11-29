@@ -1366,6 +1366,9 @@ messages:
   each daily timer tries again the next day.
 
 ## 2026-11-29: flat lens shading for the fast view
+- **Correction (later the same day):** this entry's premise was wrong. The cast is
+  not caused by the stock tables; it is a fixed pattern already in the raw data. See
+  "colour shading: in the raw data, corrected with measured tables" below.
 - What lens shading is and why the stock tables are wrong at prime focus:
   hardware/camera_pi/README.md, "Lens shading (fast view)".
 - The Zero's and the 3B+'s `ov5647.json` are identical (md5 3ed84db8…, both from
@@ -1453,3 +1456,49 @@ messages:
 - Recorded: config/hardware_calibration.json cameras.narrow.max_analogue_gain (12,
   sigma 4) and read_noise_adu_gain1 (0.52). The camera page's gain slider marks 12x.
 
+## 2026-11-29: colour shading: in the raw data, corrected with measured tables
+- Trigger: with a lit scene (a tree, in focus) the fast view's colours looked right at
+  dawn and turned washed out, with a green centre and magenta edges, after sunrise. The
+  user rightly doubted the "it's the stock tables" explanation. Tests, in order:
+  1. Software state: no restart, error or code change on the Zero between "good" and
+     "bad" (same process since 06:44, code from 06:19); a fresh restart gave identical
+     colour (centre R/G 0.81 / edge 1.09 both times). The cast is in the Zero's JPEGs,
+     so the page (flip) can't cause it. The 2026-11-27 out-of-focus snapshot (stock
+     tables) shows the same pattern.
+  2. Washed-out look: overexposure as the light grew (31.6 ms x gain 11.3 unchanged).
+     At 4-8 ms the leaves were green and red berries visible again. The radial cast
+     stayed.
+  3. Raw vs processed in the same request (probe on the Zero, each tuning in its own
+     process): raw R/G edge/centre 1.30, B/G 1.37 with every tuning; processed 1.38-1.49
+     and 1.37-1.57. The ISP follows the raw data; the stock tables mainly change edge
+     brightness. (In one run that switched tuning three times in one process, the later
+     tunings didn't take effect; unexplained. The server's switching was confirmed by
+     separate measurements.)
+  4. Scene vs fixed: a 0.159 deg az move (half a frame, via the hub's jog API, guarded,
+     returned to within 0.009 deg) shifted the tree but not the colour pattern: fixed
+     to the camera/telescope.
+- Measurement (scripts/flat_field_run.sh): 16 raw captures at a 4x4 grid of offsets
+  (+-0.3 deg az, +-0.2 deg alt; returned to +0.002/-0.001 deg; camera server stopped
+  ~5 min), fitted by scripts/flat_field_fit.py: R/G edge/centre 1.306, B/G 1.372, up
+  to 1.41 / 1.55 in the corners; fit rms 1.0% / 1.6%; per-capture scatter 1.8% / 3.7%;
+  minimum exactly at the frame centre. Brightness could not be measured (left half:
+  corners 0.78, right half 1.10: the scene's lighting). Data: data/flat_field_20261129
+  (not committed). Recorded: hardware_calibration.json
+  cameras.narrow.colour_shading_{rg,bg}_edge_over_centre.
+- Cause: unknown; the centred, fixed pattern fits sensor microlenses made for the stock
+  lens's steep light. The IR-cut filter question is open (the user doesn't think it
+  was removed; nothing in software can remove it).
+- Correction, two lessons:
+  - First tables (scaled to mean 1, then to 1 at the centre) made the frame evenly
+    purple, identical either way: libcamera divides each colour table by its own
+    minimum, per channel (raspberrypi/libcamera alsc.cpp compensateLambdasForCal, read
+    via GitHub 2026-11-29), so only a table's shape counts and the correction raised
+    red and blue in the centre. AWB couldn't undo it (it moves along its colour-
+    temperature curve). The same reading found `normalise` and `reaverage` in that
+    file to be no-ops as written (std::for_each discarding results); not relied on.
+  - Fix: also multiply the AWB ct_curve's r and b by the centre boost (x1.402, x1.523).
+    A probe confirmed it before it went into the code.
+- Result (hub, 8.91 ms, gain 6.06): "measured" R/G 0.64/0.66/0.65 and B/G 0.79/0.79/0.77
+  (centre/mid/edge) vs "flat" 0.75/0.96/1.11 and 0.71/0.94/1.14. Even across the frame.
+  The overall tint is AWB's (on an almost all-green scene it chose ~3600 K: a little
+  teal). "measured" is now the default.

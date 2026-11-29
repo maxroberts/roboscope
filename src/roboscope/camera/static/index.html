@@ -18,7 +18,7 @@
   browser only, saved locally, default off) mirrors it further, with the star box. Display
   only: star positions, snapshots and .npy downloads keep the sensor's own orientation. Stretch,
   preview size and preview fps apply to the raw view only, fast fps and "Lens shading"
-  (flat or stock ISP tables, a camera setting; a change reopens the camera) to the fast
+  (measured, flat or stock ISP tables, a camera setting; a change reopens the camera) to the fast
   view. Exposure and gain each have a number box and a log-scale slider (gain 1–64×; a
   tick marks ~12×, where the sensor's analogue gain ends and digital multiplication
   starts, measured 2026-11-29).
@@ -114,7 +114,7 @@
       <label>Fast fps <input id="fast_fps" type="number" min="1" max="30" step="1"></label>
       <label>True colour <input id="color" type="checkbox"></label>
       <label>Flip <span><input id="flip_x" type="checkbox"> horizontal <input id="flip_y" type="checkbox"> vertical</span></label>
-      <label>Lens shading <select id="lens_shading" title="fast view: the ISP's lens-shading tables. Flat suits the telescope; stock is tuned for the camera module's own lens (cyan centre, magenta edges here). A change reopens the camera (~1 s)."><option value="flat">flat (telescope)</option><option value="stock">stock (module lens)</option></select></label>
+      <label>Lens shading <select id="lens_shading" title="fast view: the ISP's lens-shading tables. Measured corrects the fixed colour shading measured through the telescope (green centre, magenta edges); flat corrects nothing; stock is tuned for the camera module's own lens. A change reopens the camera (~1.5 s)."><option value="measured">measured (telescope)</option><option value="flat">flat (no correction)</option><option value="stock">stock (module lens)</option></select></label>
       <label>Stretch <select id="stretch"><option value="auto">auto</option><option value="manual">manual</option></select></label>
       <label>Black <input id="black" type="number" step="any"></label>
       <label>White <input id="white" type="number" step="any"></label>

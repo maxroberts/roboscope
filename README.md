@@ -129,8 +129,10 @@ with connect() as cam:                     # the hub: direct on the 3B+, else SS
     `/api/frame.npy`, `/api/raw`, …, plus an MJPEG browser UI) runs in two roles:
     - **On the camera Zero** (`--source pi`): owns the camera (picamera2, manual
       exposure/gain). Default **fast view**: colour 640×480 JPEGs from the camera's
-      hardware encoder, up to 30 fps, on `/stream`, with the ISP's lens-shading tables made
-      flat for the telescope (switchable back to the stock tables on the page). **Raw view** (and on demand for
+      hardware encoder, up to 30 fps, on `/stream`, with the sensor's fixed colour shading
+      (green centre, magenta edges) corrected by tables measured through the telescope
+      (`scripts/flat_field_run.sh` + `flat_field_fit.py`; "flat" and "stock" selectable
+      on the page). **Raw view** (and on demand for
       locate): raw 10-bit Bayer, 2×2-summed linear frames on `/api/raw`. Its systemd unit filters traffic, so only the Zero itself and the
       3B+ over USB can connect.
     - **On the host Pi** (`--source remote`, the *hub*): gets frames from the Zero
@@ -155,6 +157,10 @@ with connect() as cam:                     # the hub: direct on the 3B+, else SS
   `safety` (see the plan). The whole package will run on a Raspberry Pi attached to the telescope.
 - `tests/`: pytest suite. Protocol conversions, plus the driver against the simulator.
 - `scripts/probe_mount.py`: read-only hardware probe and cable comparison.
+- `scripts/flat_field_run.sh` (moves the mount slightly; with `flat_field_move.py` on
+  the 3B+ and `flat_field_capture.py` on the Zero) and `scripts/flat_field_fit.py`:
+  measure the camera's fixed colour shading and write the fast view's correction
+  tables (`src/roboscope/camera/lens_shading_ng102.json`).
 - `scripts/camera_gain_probe.py`: runs on the camera Zero (server stopped); dark frames
   per gain show the sensor's gain is analogue only up to ~12× (digital above).
 - `firmware/mount_controller/`: the Uno firmware that replaces the handbox. It is master

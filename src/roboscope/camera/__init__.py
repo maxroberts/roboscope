@@ -6,8 +6,8 @@ Details:
       - **Camera Zero** (`--source pi`, system service `roboscope-camera`): owns the
         camera. In the default **fast view** it streams colour JPEGs made by the
         camera's hardware encoder (640×480, up to 30 fps, ~20 KB each; `/stream`), with
-        the ISP's lens-shading tables flat by default (`lens_shading`: the stock tables
-        are for the module's own lens and tint the telescope image); in
+        the sensor's fixed colour shading corrected by measured tables by default
+        (`lens_shading`; sources.flatten_lens_shading, lens_shading_ng102.json); in
         the **raw view**, and briefly in the fast view whenever a locate or raw download
         needs one, it captures linear raw frames, bins them and offers them on
         `/api/raw`. It listens on
