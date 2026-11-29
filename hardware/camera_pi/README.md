@@ -146,7 +146,11 @@ macOS and Linux). Wi-Fi stays up for management and updates.
     0.4–0.7 s, about 0.15 s slower, because fresh frames are further apart.
 - Sensor facts used by the code:
   - raw SGBRG10 unpacked, right-aligned 0..1023;
-  - exposure 0.13 ms to 3.07 s, gain 1 to 63.9;
+  - exposure 0.13 ms to 3.07 s, gain 1 to 63.9, but only up to ~12× is analogue (real):
+    above it the sensor multiplies digitally (values step by 2 at 16×, by 4 at 32×) and
+    the dark level clips at 0, so use longer exposures instead (2026-11-29,
+    `scripts/camera_gain_probe.py`; `cameras.narrow.max_analogue_gain` in
+    config/hardware_calibration.json). Read noise at gain 1: 0.52 ADU (10-bit);
   - controls take effect 3 frames after they're set.
   The probe that measured these was a one-off and isn't kept.
 

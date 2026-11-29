@@ -14,7 +14,10 @@
   scaling, so pixels stay visible). "True colour" (this browser only, saved locally)
   shows the image unfiltered; off, it is grey, red-tinted in the night theme. Stretch,
   preview size and preview fps apply to the raw view only, fast fps and "Lens shading"
-  (flat or stock ISP tables, a camera setting; a change reopens the camera) to the fast view.
+  (flat or stock ISP tables, a camera setting; a change reopens the camera) to the fast
+  view. Exposure and gain each have a number box and a log-scale slider (gain 1–64×; a
+  tick marks ~12×, where the sensor's analogue gain ends and digital multiplication
+  starts, measured 2026-11-29).
   It lets the user change CameraSettings (POST /api/settings),
   run a star locate (GET /api/locate), download a snapshot or a raw .npy frame, and
   polls /api/status every 2 s. With a mount (server --mount; GET /api/mount answers),
@@ -98,6 +101,8 @@
       <label>Exposure ms <input id="exposure_ms" type="number" min="0.01" max="10000" step="any"></label>
       <label>&nbsp;<input id="exposure_log" type="range" min="-2" max="4" step="0.05" title="log scale, 0.01 ms – 10 s"></label>
       <label>Gain <input id="gain" type="number" min="1" max="64" step="0.1"></label>
+      <label>&nbsp;<input id="gain_log" type="range" min="0" max="6" step="0.05" list="gain_ticks" title="log scale, 1 – 64×. Analogue (real) gain ends at about 12× (tick); above it the sensor only multiplies, so use a longer exposure instead."></label>
+      <datalist id="gain_ticks"><option value="3.585"></option></datalist>
     </section>
     <section>
       <h2>Display</h2>
@@ -152,6 +157,7 @@ function show(s) {
     if (el.type === "checkbox") el.checked = s[k]; else el.value = s[k];
   }
   if (document.activeElement !== $("exposure_log")) $("exposure_log").value = Math.log10(s.exposure_ms);
+  if (document.activeElement !== $("gain_log")) $("gain_log").value = Math.log2(s.gain);
   settings = s;
   const fast = s.view === "fast";      // grey out what doesn't apply to this view
   for (const k of ["stretch","black","white","preview_size","preview_fps"]) $(k).disabled = fast;
@@ -170,6 +176,10 @@ for (const k of fields) $(k).addEventListener("change", e => {
 });
 $("exposure_log").addEventListener("input", e => { $("exposure_ms").value = (10 ** Number(e.target.value)).toPrecision(3); });
 $("exposure_log").addEventListener("change", e => send({exposure_ms: Number((10 ** Number(e.target.value)).toPrecision(3))}));
+// Gain slider: log2 scale, 1–64 (the server clamps to the camera's 63.94).
+const gainFromLog = v => Number((2 ** Number(v)).toPrecision(3));
+$("gain_log").addEventListener("input", e => { $("gain").value = gainFromLog(e.target.value); });
+$("gain_log").addEventListener("change", e => send({gain: gainFromLog(e.target.value)}));
 
 const fmt = (v, d=2) => typeof v === "number" ? (Number.isInteger(v) ? v : v.toFixed(d)) : (v ?? "–");
 function list(el, obj) { el.innerHTML = Object.entries(obj).map(([k,v]) => `<dt>${k}</dt><dd>${fmt(v)}</dd>`).join(""); }

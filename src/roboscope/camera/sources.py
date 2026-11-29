@@ -47,7 +47,9 @@ Details:
       from Trixie):
         - the raw buffer is uint8 (h, 2·w); `.view(uint16)` gives (h, w) with values
           right-aligned, 0..1023, so the 2×2-summed clip level is 4092;
-        - ExposureTime runs 130 µs to 3.07 s, and AnalogueGain 1 to 63.94;
+        - ExposureTime runs 130 µs to 3.07 s, and AnalogueGain 1 to 63.94, but the
+          sensor's gain is only analogue up to ~12; above it it multiplies digitally
+          (measured 2026-11-29; hardware_calibration.json max_analogue_gain);
         - new controls appear in metadata 3 frames after set_controls;
         - SensorTimestamp uses CLOCK_BOOTTIME.
     - `SyntheticSource`: one Gaussian star plus background, shot noise and read noise,

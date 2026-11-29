@@ -155,6 +155,8 @@ with connect() as cam:                     # the hub: direct on the 3B+, else SS
   `safety` (see the plan). The whole package will run on a Raspberry Pi attached to the telescope.
 - `tests/`: pytest suite. Protocol conversions, plus the driver against the simulator.
 - `scripts/probe_mount.py`: read-only hardware probe and cable comparison.
+- `scripts/camera_gain_probe.py`: runs on the camera Zero (server stopped); dark frames
+  per gain show the sensor's gain is analogue only up to ~12× (digital above).
 - `firmware/mount_controller/`: the Uno firmware that replaces the handbox. It is master
   of the NG motor bus, keeps encoder positions, and enforces safety itself (1 s
   watchdog, predictive soft limits, speed cap, calibration gate, stop and refuse on a

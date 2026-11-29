@@ -1420,3 +1420,36 @@ messages:
   failing.
 - State after deploying: both Pis' logins and the page say "no OS upgrade recorded"
   until `upgrade_pis.sh` is first run (not run yet; left to the user).
+
+## 2026-11-29: camera gain: analogue to ~12x, digital above
+- Question: libcamera accepts AnalogueGain 1-63.94 for the OV5647; is all of it real
+  (analogue) gain? Method: `scripts/camera_gain_probe.py` on the Zero (camera server
+  stopped ~1 min): dark frames at 0.2 ms, raw 10-bit, one Bayer colour (G1), central
+  half, two frames per gain.
+
+  | gain | sigma ADU | sigma/gain | dark mean | values near the dark level |
+  |---|---|---|---|---|
+  | 1 | 0.52 | 0.52 | 16.2 | every code |
+  | 2 | 0.66 | 0.33 | 15.5 | every code |
+  | 4 | 0.90 | 0.22 | 15.0 | every code |
+  | 8 | 1.42 | 0.18 | 14.3 | every code |
+  | 12 | 1.99 | 0.17 | 14.2 | every code |
+  | 16 | 2.78 | 0.17 | 11.6 | odd codes only (step 2) |
+  | 24 | 3.81 | 0.16 | 12.5 | mixed |
+  | 32 | 4.90 | 0.15 | 9.0 | every 4th code (step 4) |
+  | 48 | 5.25 | 0.11 | 5.0 | clipped at 0, unreliable |
+  | 63.9 | 6.34 | 0.10 | 6.4 | clipped at 0, unreliable |
+
+- Conclusion: analogue up to at least 12x (every code used, noise referred to gain 1
+  falling 0.52 -> 0.17). From 16x the sensor multiplies digitally (missing codes), and
+  noise/gain stops improving (0.15-0.17 from 8x to 32x). libcamera's DigitalGain stayed
+  1.03 throughout, so the multiplication is inside the sensor, in the raw data. The
+  dark level also sinks and clips at 0 above ~16x, cutting off the low side of the
+  background noise. Practical rule: gain <= ~12; for more signal use a longer exposure.
+  The falling noise/gain at 48-64 is an artefact of the clipping.
+- The first attempt through the hub (2x2-summed frames, median-based noise) was too
+  coarse: sums hide a per-pixel step and the median quantized the noise. The per-pixel
+  probe replaced it.
+- Recorded: config/hardware_calibration.json cameras.narrow.max_analogue_gain (12,
+  sigma 4) and read_noise_adu_gain1 (0.52). The camera page's gain slider marks 12x.
+
