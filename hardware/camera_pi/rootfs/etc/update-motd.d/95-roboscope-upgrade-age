@@ -1,0 +1,4 @@
+#!/bin/sh
+# roboscope: OS-upgrade reminder at each SSH login (see upgrade-age.py).
+# Deployed from the roboscope repo (hardware/camera_pi/rootfs); edit it there, not on the Pi.
+exec /usr/bin/python3 /usr/local/lib/roboscope/upgrade-age.py

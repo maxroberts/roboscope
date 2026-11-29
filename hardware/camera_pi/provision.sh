@@ -7,12 +7,16 @@
 #
 # What it does:
 #   1. Installs the packages roboscope needs on the Pi (unattended-upgrades and the
-#      camera stack: python3-picamera2, numpy, simplejpeg).
+#      camera stack: python3-picamera2, numpy, simplejpeg), waiting up to 15 min for
+#      the dpkg lock if maintenance holds it.
 #   2. Copies rootfs/ over / (owner root; mode 644, or 600 for NetworkManager
 #      keyfiles). Every file there says it is deployed from the repo. The files are:
 #      - etc/ssh/sshd_config.d/10-roboscope-keyonly.conf: key-only SSH, no root login.
-#      - etc/apt/apt.conf.d/20auto-upgrades: daily apt update + unattended-upgrade.
-#      - etc/apt/apt.conf.d/52roboscope-unattended-upgrades: allow Raspbian/RPi origins.
+#      - etc/apt/apt.conf.d/20auto-upgrades: automatic apt update and upgrade off (scripts/upgrade_pis.sh upgrades).
+#      - etc/update-motd.d/95-roboscope-upgrade-age + usr/local/lib/roboscope/
+#        upgrade-age.py: "N days since the last OS upgrade" at each SSH login.
+#      - etc/apt/apt.conf.d/52roboscope-unattended-upgrades: allow Raspbian/RPi origins
+#        (the policy of upgrade_pis.sh, which runs unattended-upgrade).
 #      - etc/systemd/system/roboscope-camera.service: the camera server.
 #      - USB gadget link to the host computer (USB Ethernet over the Zero's data port):
 #        etc/udev/rules.d/87-roboscope-gadget-load.rules (load g_ether once the USB
@@ -65,7 +69,9 @@ echo "== packages"
 # Camera stack from apt, not pip/uv: picamera2 binds to the system libcamera, and
 # armv6 wheels for numpy etc. would have to be compiled on the Zero. No recommends:
 # they pull in Qt/GUI preview packages.
-apt-get install -y -q --no-install-recommends unattended-upgrades \
+# Wait up to 15 min for the dpkg lock: maintenance (e.g. unattended-upgrade) may be
+# running, often just after boot while the camera is idle.
+apt-get -o DPkg::Lock::Timeout=900 install -y -q --no-install-recommends unattended-upgrades \
     python3-picamera2 python3-numpy python3-simplejpeg >/dev/null
 
 echo "== USB gadget: stock setup off"
@@ -81,7 +87,10 @@ echo "== config files"
 # Files are listed relative to rootfs/ and installed at the same path under /.
 (cd rootfs && find . -type f) | while read -r f; do
     mode=644
-    case "$f" in */NetworkManager/system-connections/*) mode=600 ;; esac
+    case "$f" in
+        */NetworkManager/system-connections/*) mode=600 ;;
+        */update-motd.d/*) mode=755 ;;                 # run at each SSH login
+    esac
     install -D -o root -g root -m "$mode" "rootfs/$f" "/${f#./}"
     echo "  /${f#./}"
 done

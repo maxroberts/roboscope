@@ -652,8 +652,11 @@ class RemoteSource:
     def info(self) -> dict:
         if self._info is None:
             with self._get("/api/status", self.timeout_s) as r:
-                up = json.load(r)["info"]
-            self._info = {**up, "via": self.base_url}
+                up = json.load(r)
+            # The upstream's OS-upgrade age rides along for this server's status (as of
+            # this first fetch; see server.os_upgrade_days).
+            self._info = {**up["info"], "via": self.base_url,
+                          "upstream_os_upgrade_days": up.get("os_upgrade_days", {})}
         return self._info
 
     def max_preview_fps(self, preview_size: str) -> float:

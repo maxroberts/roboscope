@@ -1,5 +1,7 @@
-// roboscope host Pi: run apt update and unattended-upgrade daily (apt-daily timers).
+// roboscope host Pi: no automatic apt update or upgrade (user's choice, 2026-11-29): they
+// ran right after power-up, while the user was working. Upgrade with
+// scripts/upgrade_pis.sh; the SSH login message and the camera page say how long ago.
 // Deployed from the roboscope repo (hardware/host_pi/rootfs); edit it there, not on the Pi.
-APT::Periodic::Update-Package-Lists "1";
-APT::Periodic::Unattended-Upgrade "1";
-APT::Periodic::AutocleanInterval "7";
+APT::Periodic::Update-Package-Lists "0";
+APT::Periodic::Unattended-Upgrade "0";
+APT::Periodic::AutocleanInterval "0";

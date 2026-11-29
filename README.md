@@ -54,6 +54,7 @@ uv run python scripts/camera_view.py --synthetic  # simulated camera and mount, 
 scripts/camera_view_via_host.sh                  # same tunnel with plain ssh, shared on the LAN
 scripts/deploy_camera_pi.sh <Zero IP>            # push Zero config + camera server
 scripts/deploy_host_pi.sh --code-only <3B+ IP>   # push code to the 3B+, restart the hub
+scripts/upgrade_pis.sh <3B+ IP>                  # OS upgrade on both Pis (manual; no automatic upgrades)
 ```
 
 From Python:
@@ -176,7 +177,8 @@ with connect() as cam:                     # the hub: direct on the 3B+, else SS
 - `hardware/camera_pi/`: the focuser camera's Pi Zero W (`roboscopeCam.local`, Pi OS
   Lite Trixie, OV5647). This folder is the source of truth for its setup: `rootfs/`
   config files plus `provision.sh`, pushed and applied by `scripts/deploy_camera_pi.sh`
-  (key-only SSH, automatic updates, Bluetooth off, a USB gadget link to the host (opened as
+  (key-only SSH, no automatic upgrades (`scripts/upgrade_pis.sh` upgrades both Pis; logins
+  and the camera page say how long ago), Bluetooth off, a USB gadget link to the host (opened as
   soon as the gadget loads, which fixed a one-way link after cold power-ups, plus a watchdog),
   boot-time trims that took boot from ~3 min to ~1¼ min, and the camera server and its
   systemd unit, which runs `roboscope.camera` copied to /opt/roboscope). Its README covers
@@ -186,7 +188,8 @@ with connect() as cam:                     # the hub: direct on the 3B+, else SS
   (`roboscope.local`, Pi OS Lite 64-bit Trixie). It holds the Uno by USB serial and the
   camera Zero by its USB link. As with the camera Pi, `rootfs/` config plus
   `provision.sh` are applied by `scripts/deploy_host_pi.sh`:
-  - key-only SSH, automatic updates, Bluetooth off and boot trims;
+  - key-only SSH, no automatic upgrades (`scripts/upgrade_pis.sh`), Bluetooth off and
+    boot trims;
   - a static address on the camera link;
   - uv, and an SSH key authorized on the Zero;
   - the camera hub, a user service (`roboscope.camera.server --source remote`).

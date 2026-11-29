@@ -61,7 +61,8 @@ Details:
       GET  /api/jpeg             fast view: the next JPEG after `after` (query: after,
                                  timeout_s, passive=1), with the /stream part headers
       GET  /api/status           camera info, settings, capture fps, frame stats,
-                                 last_error (only while captures are failing).
+                                 last_error (only while captures are failing),
+                                 os_upgrade_days (per Pi, from upgrade_pis.sh).
                                  passive=1: doesn't count as activity (the Pis'
                                  maintenance check uses it, so asking doesn't wake
                                  the server from idle mode)
@@ -123,6 +124,7 @@ import argparse
 import io
 import json
 import logging
+import socket
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -442,9 +444,39 @@ class CameraServer:
                 "fps": round(self.fps, 2), "idle": self.idle, "frame": frame, "last_error": self.last_error,
                 "mount": self.mount is not None,
                 "temperature_c": _cpu_temp(), "last_fix": self.last_fix,
+                # this machine's (and on the hub, the Zero's) days since the last OS
+                # upgrade; the page warns past os_upgrade_warn_days
+                "os_upgrade_days": {**os_upgrade_days(),
+                                    **self.info.get("upstream_os_upgrade_days", {})},
+                "os_upgrade_warn_days": OS_UPGRADE_WARN_DAYS,
                 # per preview size, when the source limits it (the hub); else null
                 "max_preview_fps": ({k: self.source.max_preview_fps(k) for k in PREVIEW_SIZES}
                                     if hasattr(self.source, "max_preview_fps") else None)}
+
+
+OS_UPGRADE_STAMP = Path("/var/lib/roboscope/last-os-upgrade")   # touched by upgrade_pis.sh
+OS_UPGRADE_WARN_DAYS = 30           # the page warns past this (as upgrade-age.py does)
+PI_MODEL = Path("/proc/device-tree/model")       # says "Raspberry Pi ..." on a Pi
+
+
+def os_upgrade_days(stamp: Path = OS_UPGRADE_STAMP) -> dict:
+    """{hostname: days since the last OS upgrade, or None if none recorded}; {} off a Pi.
+
+    Automatic upgrades are off on both Pis; scripts/upgrade_pis.sh upgrades them and
+    touches `stamp`. CameraServer.status() reports this so the page can remind the user
+    (with the Zero's value added on the hub; see RemoteSource.info). Off a Raspberry Pi
+    (e.g. the synthetic source on the Mac) there is nothing to upgrade, so it is empty.
+    """
+    try:
+        if "Raspberry Pi" not in PI_MODEL.read_text():
+            return {}
+    except OSError:
+        return {}
+    try:
+        days = round((time.time() - stamp.stat().st_mtime) / 86400, 1)
+    except OSError:
+        days = None
+    return {socket.gethostname(): days}
 
 
 def _cpu_temp() -> float | None:

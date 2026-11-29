@@ -26,7 +26,9 @@
   from the NG manual's "Slew Speeds" table (°/s). Positions are mount degrees from the controller's
   zero, not sky coordinates, and which way "+" turns each axis isn't verified yet. Two error lines: a rejected setting stays shown until
   the next accepted change; below it, the camera's current capture error (status
-  last_error, empty once captures succeed again) or a failed status poll. When the server limits preview fps per preview size
+  last_error, empty once captures succeed again) or a failed status poll. Below those, a reminder when a Pi's OS hasn't been upgraded
+  for more than status.os_upgrade_warn_days (30) or never (status.os_upgrade_days,
+  from scripts/upgrade_pis.sh's stamp). When the server limits preview fps per preview size
   (status.max_preview_fps, the hub), the limit for the chosen size is shown next to
   the fps box, and the server clamps requests to it. Dark, dim-red theme ("night") by default to keep the
   observer's dark adaptation; the "day" toggle switches to a neutral theme.
@@ -126,6 +128,7 @@
       <div id="set_error" class="err"></div>
       <div id="error" class="err"></div>
       <div id="client_error" class="err"></div>
+      <div id="upgrade_warn" class="err"></div>
     </section>
   </aside>
 </main>
@@ -305,6 +308,10 @@ async function poll() {
       "saturated %": f.saturated_fraction != null ? 100 * f.saturated_fraction : null,
       "CPU °C": s.temperature_c});
     $("error").textContent = s.last_error || "";
+    const old = Object.entries(s.os_upgrade_days || {})        // OS-upgrade reminder
+      .filter(([, d]) => d == null || d > s.os_upgrade_warn_days)
+      .map(([h, d]) => d == null ? `${h}: no OS upgrade recorded` : `${h}: ${Math.round(d)} days since the last OS upgrade`);
+    $("upgrade_warn").textContent = old.length ? old.join("; ") + ". Run scripts/upgrade_pis.sh." : "";
     if (s.mount !== mountOn) { mountOn = !!s.mount; $("mount").hidden = !mountOn; pollMount(); }
   } catch (e) { $("error").textContent = "status: " + e; }
 }

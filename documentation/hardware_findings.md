@@ -1402,3 +1402,21 @@ messages:
   10 ms gain 1, unchanged at 300 ms gain 8, before sunrise), so centre/edge colour
   ratios were noise. Repeat in daylight or with a lamp: `/api/jpeg` frames with flat
   vs stock, compare centre and edge R/G and B/G, and check white balance looks right.
+
+## 2026-11-29: automatic OS upgrades off; upgrade by hand (both Pis)
+- Why: after power-up the apt timers catch up on missed runs. On the Zero
+  `unattended-upgrade` started at 05:49, 3 min after boot, while the camera was still
+  idle (so the "yields to the telescope" check let it run), upgraded 7 packages
+  (wireless firmware, login.defs, passwd) and held the dpkg lock until 05:58. The
+  camera deploy at 05:5x failed on that lock. The Pis are only on while the user works,
+  so every automatic upgrade lands in a session. The user chose to turn them off.
+- Change: `20auto-upgrades` sets Update-Package-Lists, Unattended-Upgrade and
+  AutocleanInterval to 0 on both Pis (checked with `apt-config dump` after deploying).
+  `scripts/upgrade_pis.sh` upgrades both (apt-get update + unattended-upgrade, same
+  policy as before, no automatic reboot) and touches `/var/lib/roboscope/last-os-
+  upgrade`. `upgrade-age.py` prints the age at each SSH login (update-motd.d), as a
+  WARNING past 30 days or when nothing is recorded; the camera page shows the same
+  for both Pis. Provisioning now waits up to 15 min for the dpkg lock instead of
+  failing.
+- State after deploying: both Pis' logins and the page say "no OS upgrade recorded"
+  until `upgrade_pis.sh` is first run (not run yet; left to the user).

@@ -11,13 +11,17 @@
 #   1. Installs packages: unattended-upgrades, git, uhubctl (switches power to the
 #      USB ports, which can power-cycle the camera Zero; see hardware/host_pi/README.md),
 #      avrdude (uploads firmware to the Uno, which is plugged in here;
-#      scripts/upload_firmware_host_pi.sh).
+#      scripts/upload_firmware_host_pi.sh). Waits up to 15 min for the dpkg lock if
+#      maintenance holds it.
 #   2. Copies rootfs/ over / (owner root; mode 644, or 600 for NetworkManager keyfiles).
 #      Every file there says it is deployed from the repo. The files are:
 #      - etc/ssh/sshd_config.d/10-roboscope-keyonly.conf: key-only SSH, no root login.
-#      - etc/apt/apt.conf.d/20auto-upgrades: daily apt update + unattended-upgrade.
+#      - etc/apt/apt.conf.d/20auto-upgrades: automatic apt update and upgrade off (scripts/upgrade_pis.sh upgrades).
+#      - etc/update-motd.d/95-roboscope-upgrade-age + usr/local/lib/roboscope/
+#        upgrade-age.py: "N days since the last OS upgrade" at each SSH login.
 #      - etc/apt/apt.conf.d/52roboscope-unattended-upgrades: also allow the Raspberry
-#        Pi origin (Debian's is in the stock config).
+#        Pi origin (Debian's is in the stock config); the policy of upgrade_pis.sh,
+#        which runs unattended-upgrade.
 #      - etc/NetworkManager/system-connections/roboscope-camlink.nmconnection: the USB
 #        link to the camera Zero, static 10.12.194.2/28, bound to the gadget's MAC.
 #      - Faster boot: etc/rpi/swap.conf.d/90-roboscope.conf (zram only, no swap file),
@@ -53,13 +57,18 @@ PI_USER=${SUDO_USER:-max}
 export DEBIAN_FRONTEND=noninteractive
 
 echo "== packages"
-apt-get install -y -q --no-install-recommends unattended-upgrades git uhubctl avrdude >/dev/null
+# Wait up to 15 min for the dpkg lock: maintenance (e.g. unattended-upgrade) may be
+# running, often just after boot while the camera is idle.
+apt-get -o DPkg::Lock::Timeout=900 install -y -q --no-install-recommends unattended-upgrades git uhubctl avrdude >/dev/null
 
 echo "== config files"
 # Files are listed relative to rootfs/ and installed at the same path under /.
 (cd rootfs && find . -type f) | while read -r f; do
     mode=644
-    case "$f" in */NetworkManager/system-connections/*) mode=600 ;; esac
+    case "$f" in
+        */NetworkManager/system-connections/*) mode=600 ;;
+        */update-motd.d/*) mode=755 ;;                 # run at each SSH login
+    esac
     install -D -o root -g root -m "$mode" "rootfs/$f" "/${f#./}"
     echo "  /${f#./}"
 done

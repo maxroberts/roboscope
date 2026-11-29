@@ -50,6 +50,9 @@ experimental results are in `documentation/hardware_findings.md`.
 - `scripts/deploy_host_pi.sh [--code-only] [host] [camera_host]`: provision the 3B+
   from `hardware/host_pi/` (sudo password prompt), link it to the Zero, sync the repo
   to `~/roboscope` there and `uv sync`. `--code-only` syncs code only.
+- `scripts/upgrade_pis.sh [host_pi] [camera_host]`: OS upgrade on both Pis (sudo
+  password once, or on stdin; the Zero via the 3B+). Automatic upgrades are off on both
+  (user's choice, 2026-11-29); logins and the camera page warn after 30 days.
 - `scripts/camera_view_via_host.sh [--private] [host_pi]`: live view through an SSH
   tunnel to the camera hub on the 3B+, with plain ssh (no repo needed). By default the
   tunnel is open to the LAN (user's choice), so other computers just browse to
