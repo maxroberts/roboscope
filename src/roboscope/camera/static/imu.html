@@ -18,16 +18,16 @@
       (hard/soft iron, magnetic not true north), so only a rough guide; sample rate.
     - Three strip charts on a shared time axis (window 10-120 s): accelerometer (g),
       gyro (°/s), magnetometer (raw counts; it only updates at 6.25 Hz, so it steps).
-      x, y and z keep the same style everywhere: solid, dashed, dotted, with a legend
-      and a direct label at each line's end, so identity never rests on colour (the
-      night theme is all red). Hovering shows a crosshair on all three charts and the
+      x, y and z are solid lines in matplotlib's first three default colours (blue,
+      orange, green), with a legend and a direct label at each line's end, so identity
+      doesn't rest on colour alone. Hovering shows a crosshair on all three charts and the
       values at that moment.
     - A table per axis over the window: latest, mean, SD (sensor noise when the scope
       is still), min, max. Refreshed once a second.
     - Pause freezes the display (data keeps arriving); CSV downloads the window.
-  Theme: dim-red "night" by default, like the telescope interface; "day" uses the dark
-  categorical hues (blue, orange, aqua) from the dataviz reference palette (slots 1-3,
-  validated there against #191919; not re-validated on this page's #25282d).
+  Theme: light only (white background, dark text), unlike the telescope interface's
+  dim-red night view; the user chose this (2026-11-30). Trace colours are matplotlib's
+  "tab10" defaults C0-C2: #1f77b4, #ff7f0e, #2ca02c.
   Formulas: elevation = atan2(ax, hypot(ay, az)); roll = atan2(ay, az); heading from
   E = m × a, N = a × E, heading = atan2(E·x̂, N·x̂) (0° = magnetic north, 90° = east).
 -->
@@ -37,16 +37,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>roboscope IMU</title>
 <style>
-  :root { --bg:#000; --panel:#120000; --fg:#c33; --dim:#722; --line:#300; --accent:#f44;
-          --grid:#2a0000; --s1:#ff4d4d; --s2:#e03a3a; --s3:#c94848; }
-  body.day { --bg:#1b1d21; --panel:#25282d; --fg:#e6e6e6; --dim:#9aa0a6; --line:#3a3e44;
-             --accent:#7fb2ff; --grid:#33373d; --s1:#338ced; --s2:#e76624; --s3:#00a888; }
+  :root { --bg:#fff; --panel:#f7f7f7; --fg:#222; --dim:#666; --line:#d0d0d0; --accent:#1f77b4;
+          --grid:#e8e8e8; --s1:#1f77b4; --s2:#ff7f0e; --s3:#2ca02c; }
   * { box-sizing:border-box; }
   body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.4 system-ui, sans-serif; }
   header { display:flex; flex-wrap:wrap; gap:10px 16px; align-items:center; padding:10px 12px; }
   header h1 { font-size:16px; margin:0; font-weight:600; }
   header .status { color:var(--dim); flex:1 1 300px; }
-  header .err { color:var(--accent); }
+  header .err { color:#c62828; }
   select, button { background:var(--bg); color:var(--fg); border:1px solid var(--line); padding:4px 8px; font:inherit; }
   button { cursor:pointer; } button:hover { border-color:var(--accent); }
   a { color:var(--fg); }
@@ -62,7 +60,7 @@
   .legend { display:flex; gap:14px; color:var(--dim); font-size:12px; margin:0 0 4px; }
   .legend span { display:inline-flex; align-items:center; gap:5px; }
   .legend svg { overflow:visible; }
-  .tip { position:absolute; pointer-events:none; background:var(--bg); border:1px solid var(--line);
+  .tip { position:absolute; pointer-events:none; background:var(--bg); border:1px solid var(--line); box-shadow:0 1px 4px rgba(0,0,0,.15);
          padding:4px 8px; font-size:12px; font-variant-numeric:tabular-nums; white-space:nowrap; display:none; z-index:2; }
   .tip b { font-weight:600; }
   table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums; font-size:13px; }
@@ -81,7 +79,6 @@
     <option value="60">60 s</option><option value="120">120 s</option></select></label>
   <button id="pause" type="button">Pause</button>
   <button id="csv" type="button">CSV</button>
-  <button id="theme" type="button">day</button>
 </header>
 <main>
   <section>
@@ -106,7 +103,6 @@
 <script>
 const $ = id => document.getElementById(id);
 const AXES = ["x", "y", "z"];
-const DASH = [[], [7, 4], [2, 3]];                 // x solid, y dashed, z dotted
 const KEEP_S = 120, POLL_MS = 200;
 // col: index of the x column in a sample row [seq, t, ax, ay, az, gx, gy, gz, mx, my, mz]
 const CHARTS = [
@@ -124,7 +120,7 @@ function drawLegends() {
   const c = colors();
   for (const lg of document.querySelectorAll(".legend"))
     lg.innerHTML = AXES.map((a, i) =>
-      `<span><svg width="22" height="6"><line x1="0" y1="3" x2="22" y2="3" stroke="${c[i]}" stroke-width="2" stroke-dasharray="${DASH[i].join(" ")}"/></svg>${a}</span>`).join("");
+      `<span><svg width="22" height="6"><line x1="0" y1="3" x2="22" y2="3" stroke="${c[i]}" stroke-width="2"/></svg>${a}</span>`).join("");
 }
 
 // ---- data ----
@@ -231,17 +227,17 @@ function drawChart(ch, rows, tEnd, win) {
   }
   g.strokeStyle = css("--line");
   g.beginPath(); g.moveTo(PAD.l, PAD.t + ph + 0.5); g.lineTo(PAD.l + pw, PAD.t + ph + 0.5); g.stroke();
-  // Series: 2px lines, x solid / y dashed / z dotted.
+  // Series: 2px solid lines, x/y/z in C0/C1/C2.
   const c = colors(), ends = [];
   g.save(); g.beginPath(); g.rect(PAD.l, PAD.t, pw, ph); g.clip();
   g.lineWidth = 2; g.lineJoin = "round"; g.lineCap = "round";
   for (let i = 0; i < 3; i++) {
-    g.strokeStyle = c[i]; g.setLineDash(DASH[i]); g.beginPath();
+    g.strokeStyle = c[i]; g.beginPath();
     rows.forEach((r, k) => { const x = X(r[1]), y = Y(r[ch.col + i]); k ? g.lineTo(x, y) : g.moveTo(x, y); });
     g.stroke();
     if (rows.length) ends.push({i, y: Y(rows[rows.length - 1][ch.col + i])});
   }
-  g.restore(); g.setLineDash([]);
+  g.restore();
   // Direct labels at the line ends, nudged apart.
   ends.sort((a, b) => a.y - b.y);
   for (let k = 1; k < ends.length; k++) ends[k].y = Math.max(ends[k].y, ends[k - 1].y + 12);
@@ -258,7 +254,7 @@ function drawChart(ch, rows, tEnd, win) {
     g.beginPath(); g.arc(x, Y(r[ch.col + i]), 4, 0, 2 * Math.PI); g.fill(); g.stroke();
   }
   tip.innerHTML = `<b>−${(tEnd - r[1]).toFixed(2)} s</b><br>` + AXES.map((a, i) =>
-    `<svg width="14" height="6"><line x1="0" y1="3" x2="14" y2="3" stroke="${c[i]}" stroke-width="2" stroke-dasharray="${DASH[i].join(" ")}"/></svg> ${a} ${r[ch.col + i].toFixed(ch.dp)} ${ch.unit}`).join("<br>");
+    `<svg width="14" height="6"><line x1="0" y1="3" x2="14" y2="3" stroke="${c[i]}" stroke-width="2"/></svg> ${a} ${r[ch.col + i].toFixed(ch.dp)} ${ch.unit}`).join("<br>");
   tip.style.display = "block";
   const left = x + 12 + tip.offsetWidth > W ? x - 12 - tip.offsetWidth : x + 12;
   tip.style.left = `${left}px`; tip.style.top = `${PAD.t}px`;
@@ -320,11 +316,6 @@ $("csv").addEventListener("click", () => {
   a.href = URL.createObjectURL(new Blob([csv], {type: "text/csv"}));
   a.download = `imu_${new Date().toISOString().replace(/[:.]/g, "-")}.csv`;
   a.click(); URL.revokeObjectURL(a.href);
-});
-$("theme").addEventListener("click", () => {
-  const day = document.body.classList.toggle("day");
-  $("theme").textContent = day ? "night" : "day";
-  drawLegends(); drawAll(true);
 });
 window.addEventListener("resize", () => drawAll(true));
 drawLegends();
