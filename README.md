@@ -5,14 +5,26 @@ handbox). The goal is to go from "it's 19:32 on this date in this ZIP code, alig
 yourself, point at Saturn" to a centered, tracked target, using plate solving to correct
 the mount's backlash, slip and alignment errors.
 
-**Status:** Stage 1 in progress. Both axes are driven by our own Arduino-based motor
-controller (no handbox): regulated speed, encoder positions and firmware safety limits
-are verified on hardware. The sky model and star alignment work in simulation. The
-camera (raw frames, star centroids, browser live view) runs on hardware: the Zero
-captures and the host Pi (3B+) serves it. It hasn't seen a star yet because no optics
-are attached. Next: the mount adapter that
-connects alignment to the real motors.
-See [documentation/PLAN.md](documentation/PLAN.md) and
+**Status (2026-11-30):** end of Stage 1, start of Stage 2.
+- **Verified on hardware:**
+  - Mount: both axes are driven by our own Arduino-based motor controller (no
+    handbox), with regulated speed up to 3.9°/s, encoder positions and firmware safety
+    limits.
+  - Camera: it is on the telescope at prime focus. The Zero captures; the host Pi (3B+)
+    serves a 30 fps colour live view, raw frames and star centroids, with colour
+    shading corrected through the scope.
+  - Camera page: it steers the mount and starts OS upgrades.
+- **Simulation only:** the sky model and star alignment.
+- **Not done yet:** the camera hasn't seen a star. Backlash, slip, plate scale and the
+  pointing model's hardware terms are unmeasured.
+- **Next:**
+  1. the mount adapter that connects alignment to the real motors;
+  2. a daytime test on distant scenery;
+  3. the IMU on the tube
+     ([documentation/hardware_plan_imu.md](documentation/hardware_plan_imu.md));
+  4. the first night on stars.
+
+See [documentation/PLAN.md](documentation/PLAN.md) (progress note of 2026-11-30) and
 [documentation/hardware_findings.md](documentation/hardware_findings.md).
 
 ## Prerequisites
@@ -248,6 +260,9 @@ with connect() as cam:                     # the hub: direct on the 3B+, else SS
   - `camera_pi_state.md`: the camera Pi as found before its 2026-11-25 reinstall.
   - `hardware_plan_motor_controller.md`, `hardware_plan_alignment_camera.md`: hardware
     plans and shopping lists.
+  - `hardware_plan_imu.md`: plan for the Pololu MinIMU-9 on the tube, wired to the
+    camera Zero's I2C: absolute altitude, a rough magnetic azimuth and a motion check.
+    Not built yet.
   - Meade protocol PDFs and the cable wiring diagram.
 
 Key external interface: the Meade LX200/Autostar serial protocol (9600 8N1), documented

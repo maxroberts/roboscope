@@ -6,6 +6,10 @@ any motor encoder. Two sensors on the tube:
    image shifts measure real motion in daytime.
 2. **An accelerometer.** Gravity gives absolute altitude any time. This matters because
    the handbox does not report altitude (see [hardware_findings.md](hardware_findings.md)).
+   **Update 2026-11-30:** this will be the Pololu MinIMU-9 already on hand, wired to the
+   camera Zero on the tube, instead of the LSM6DSOX below. See
+   [hardware_plan_imu.md](hardware_plan_imu.md). The LSM6DSOX rows here are kept as the
+   original plan.
 
 The main-tube camera (your Pi Zero W rig) stays for viewing and imaging. The solver
 camera handles "where am I".
@@ -72,8 +76,8 @@ camera handles "where am I".
 |---|---|---|---|---|
 | Raspberry Pi HQ Camera kit: camera + 16 mm f/1.4 C-mount "telephoto" lens + 6 mm f/1.2 wide lens | 1 | Solver camera. The 6 mm lens (63° field) could later serve as an all-sky cloud camera | https://www.canakit.com/raspberry-pi-hq-camera-kit.html | $144.95 |
 | *(alternative)* HQ Camera alone, CS variant, includes a C→CS adapter, ¼"-20 tripod thread; add your own C-mount lens of ~12–25 mm, f/1.4–f/2 | 1 | Same, if you source a lens separately | https://www.raspberrypi.com/products/raspberry-pi-high-quality-camera/ | not shown |
-| Adafruit LSM6DSOX 6-DoF accelerometer + gyro, I2C, STEMMA QT | 1 | Absolute altitude from gravity | https://www.adafruit.com/product/4438 | $11.95 |
-| STEMMA QT/Qwiic → female socket cable (Adafruit 4397 is out of stock; any Qwiic-to-female-jumper cable works) | 1 | LSM6DSOX → Pi GPIO header | https://www.adafruit.com/product/4397 / search: https://www.amazon.com/s?k=qwiic+to+female+jumper+cable | $0.95 |
+| *(not needed: MinIMU-9 on hand, see hardware_plan_imu.md)* Adafruit LSM6DSOX 6-DoF accelerometer + gyro, I2C, STEMMA QT | 1 | Absolute altitude from gravity | https://www.adafruit.com/product/4438 | $11.95 |
+| *(not needed)* STEMMA QT/Qwiic → female socket cable (Adafruit 4397 is out of stock; any Qwiic-to-female-jumper cable works) | 1 | LSM6DSOX → Pi GPIO header | https://www.adafruit.com/product/4397 / search: https://www.amazon.com/s?k=qwiic+to+female+jumper+cable | $0.95 |
 | Raspberry Pi camera cable, 500 mm (Standard–Standard for a Pi 3B+) | 1 | Camera → Pi across the altitude axis | https://www.raspberrypi.com/products/camera-cable/ | not shown |
 | Finder-shoe or tube-ring bracket with a ¼"-20 screw (or 3D-print one) | 1 | Rigid camera + sensor mount on the tube. Check what the NG 102's finder base accepts | Search: https://www.amazon.com/s?k=telescope+finder+shoe+1%2F4-20+adapter | check |
 | 12 V → 5 V buck converter, USB output, ≥3 A | 1 | Power the Pi from the mount's 12 V supply | Search: https://www.amazon.com/s?k=12v+to+5v+usb+buck+converter+5a | check |

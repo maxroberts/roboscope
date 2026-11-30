@@ -42,5 +42,5 @@
       "colour_shading_bg_edge_over_centre": {"value": 1.372, "sigma": 0.03, "date": "2026-11-29", "method": "16 raw captures (gain 1) at a 4x4 grid of mount offsets (+-0.3 deg az, +-0.2 deg alt) on a tree; per-capture ratios normalized by their medians, median across captures, degree-4 polynomial fit; edge = r > 0.85, centre = r < 0.15 of the half-diagonal (scripts/flat_field_run.sh, flat_field_fit.py)", "note": "Fixed colour shading in the raw data, centred on the sensor; corrected in the fast view by src/roboscope/camera/lens_shading_ng102.json (lens_shading='measured'). Fit rms 1.0% (R/G), 1.6% (B/G); per-capture scatter 1.8% / 3.7%. Measured in morning daylight through a window; light-dependence untested. hardware_findings.md 2026-11-29 'colour shading'."}
     }
   },
-  "imu": {"note": "Placeholder: Pololu MinIMU-9 v3 (LSM303D + L3GD20H) planned on the tube in a PLA housing. Store accelerometer zero offsets/scales and magnetometer hard/soft-iron calibration here once mounted."}
+  "imu": {"note": "Placeholder: Pololu MinIMU-9 (board marked imu01c; assumed v3, LSM303D + L3GD20H, to confirm by I2C scan) planned on the tube in a PLA housing, wired to the camera Zero (documentation/hardware_plan_imu.md). Store accelerometer zero offsets/scales and magnetometer hard/soft-iron calibration here once mounted."}
 }
