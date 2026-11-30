@@ -1,0 +1,70 @@
+#!/bin/bash
+# Upgrade this Pi's OS packages: the one command the login user may run as root
+# without a password (sudoers rule written by provision.sh), so the camera page's
+# "Upgrade OS" button and scripts/upgrade_pis.sh need no sudo password.
+# Deployed from the roboscope repo (hardware/{camera_pi,host_pi}/rootfs, identical
+# copies, mode 755); edit it there, not on the Pi.
+#
+# Usage (as root, normally `sudo -n /usr/local/sbin/roboscope-os-upgrade ...`):
+#   start  launch `run` in the background as the transient systemd unit
+#          roboscope-os-upgrade.service and return at once. Used by the camera server
+#          (POST /api/os_upgrade). A unit of its own, so the upgrade keeps going when
+#          the caller exits or apt restarts it, and so it is outside the Zero camera
+#          service's IP filter (which blocks all outside traffic).
+#   run    upgrade in the foreground (scripts/upgrade_pis.sh, over SSH): apt-get update,
+#          then unattended-upgrade (policy: 52roboscope-unattended-upgrades; Debian,
+#          Debian-Security, Raspberry Pi origins; no automatic reboot).
+# Any other argument is refused (exit 64), since sudo lets the user pass any.
+#
+# One upgrade at a time (flock on LOCK; a second start or run exits 2). Output goes to
+# LOG (replaced by each run, world-readable). STATE is a JSON object the camera server
+# reads (server.os_upgrade_state): {"state": "running"|"done"|"failed", "pid",
+# "started", "finished" (epoch s or null), "reboot_needed"}. A "running" state whose
+# pid is gone means the run was cut off (e.g. power loss). On success it touches STAMP,
+# which drives the "N days since the last OS upgrade" reminders (upgrade-age.py, the
+# camera page). Exit status: apt's (0 = upgraded), 2 if already running.
+set -uo pipefail
+SELF=/usr/local/sbin/roboscope-os-upgrade
+LOG=/var/log/roboscope-os-upgrade.log
+STATE=/var/lib/roboscope/os-upgrade.json
+STAMP=/var/lib/roboscope/last-os-upgrade
+LOCK=/run/lock/roboscope-os-upgrade.lock
+
+case "${1:-}" in start|run) ;; *) echo "usage: $SELF start|run" >&2; exit 64 ;; esac
+[ "$(id -u)" -eq 0 ] || { echo "run as root (sudo)" >&2; exit 1; }
+
+if [ "$1" = start ]; then
+    if ! flock -n "$LOCK" true; then echo "an OS upgrade is already running" >&2; exit 2; fi
+    # Low CPU and disk priority, so the camera keeps up as well as it can.
+    exec systemd-run --unit=roboscope-os-upgrade --collect --quiet \
+        --property=Nice=10 --property=IOSchedulingClass=idle "$SELF" run
+fi
+
+exec 9>"$LOCK"
+flock -n 9 || { echo "an OS upgrade is already running" >&2; exit 2; }
+mkdir -p /var/lib/roboscope
+started=$(date +%s)
+write_state() {   # $1 state, $2 finished (epoch or null), $3 reboot_needed (true/false)
+    printf '{"state": "%s", "pid": %d, "started": %d, "finished": %s, "reboot_needed": %s}\n' \
+        "$1" $$ "$started" "$2" "$3" > "$STATE.tmp" && mv "$STATE.tmp" "$STATE"
+}
+write_state running null false
+{
+    echo "== $(date -Is) OS upgrade on $(hostname)"
+    export DEBIAN_FRONTEND=noninteractive
+    # Waits up to 15 min for the dpkg lock (another apt run).
+    apt-get -o DPkg::Lock::Timeout=900 -q update && unattended-upgrade -v
+} 2>&1 | tee "$LOG"
+rc=${PIPESTATUS[0]}
+reboot=false
+[ -f /var/run/reboot-required ] && reboot=true
+if [ "$rc" -eq 0 ]; then
+    touch "$STAMP"
+    write_state done "$(date +%s)" "$reboot"
+    echo "upgrade done on $(hostname)" | tee -a "$LOG"
+else
+    write_state failed "$(date +%s)" "$reboot"
+    echo "UPGRADE FAILED on $(hostname) (exit $rc)" | tee -a "$LOG"
+fi
+if $reboot; then echo "REBOOT NEEDED on $(hostname)" | tee -a "$LOG"; fi
+exit "$rc"

@@ -654,6 +654,9 @@ class RemoteSource:
         - `configure()` forwards only the sensor settings (mode, exposure_ms, gain, view,
           fast_fps, lens_shading) to the upstream's `/api/settings`. Display settings stay with this
           server.
+        - `os_upgrade()` / `start_os_upgrade()` pass the page's OS-upgrade requests on
+          to the upstream's /api/os_upgrade (server.CameraServer.os_upgrade), so one
+          button upgrades both Pis.
         - `now_ns()` estimates the upstream's clock (which `Frame.start_ns` uses) from
           the `X-Now-Ns` header of each response, as a safe upper bound:
           upstream_now - local_send_time. A frame is therefore never judged fresher
@@ -716,6 +719,30 @@ class RemoteSource:
             self._info = {**up["info"], "via": self.base_url,
                           "upstream_os_upgrade_days": up.get("os_upgrade_days", {})}
         return self._info
+
+    def os_upgrade(self) -> dict:
+        """The upstream's OS-upgrade state ({hostname: state}, its GET /api/os_upgrade).
+
+        Asked with passive=1 (doesn't wake the Zero from idle mode). Also refreshes the
+        upstream's upgrade age that info() carries (fetched only once otherwise), in
+        place, so the server's status shows it without a restart.
+        """
+        with self._get("/api/os_upgrade?passive=1", self.timeout_s) as r:
+            up = json.load(r)
+        if self._info is not None:
+            self._info["upstream_os_upgrade_days"] = {h: s.get("days") for h, s in up.items()}
+        return up
+
+    def start_os_upgrade(self) -> dict:
+        """Start the upstream's OS upgrade (its POST /api/os_upgrade); {hostname: result}.
+
+        Raises urllib's HTTPError (an OSError) if the upstream refuses, e.g. 409 when it
+        isn't a Pi.
+        """
+        req = urllib.request.Request(self.base_url + "/api/os_upgrade", data=b"{}",
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=self.timeout_s) as r:
+            return json.load(r)
 
     def max_preview_fps(self, preview_size: str) -> float:
         """The server's cap on preview_fps for this preview size (see MAX_PREVIEW_FPS)."""

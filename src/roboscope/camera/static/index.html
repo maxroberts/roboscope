@@ -35,7 +35,11 @@
   the next accepted change; below it, the camera's current capture error (status
   last_error, empty once captures succeed again) or a failed status poll. Below those, a reminder when a Pi's OS hasn't been upgraded
   for more than status.os_upgrade_warn_days (30) or never (status.os_upgrade_days,
-  from scripts/upgrade_pis.sh's stamp). When the server limits preview fps per preview size
+  from the upgrade stamp). On a Pi, an "Upgrade OS (both Pis)" button below it
+  (after a confirm) POSTs /api/os_upgrade, which starts the upgrade in the background on
+  this Pi and, through the hub, on the Zero; GET /api/os_upgrade is polled every 3 s
+  while one runs (and once at load) to show each Pi's state, the end of its log and
+  whether it needs a reboot. There is no reboot button. When the server limits preview fps per preview size
   (status.max_preview_fps, the hub), the limit for the chosen size is shown next to
   the fps box, and the server clamps requests to it. Dark, dim-red theme ("night") by default to keep the
   observer's dark adaptation; the "day" toggle switches to a neutral theme.
@@ -139,6 +143,11 @@
       <div id="error" class="err"></div>
       <div id="client_error" class="err"></div>
       <div id="upgrade_warn" class="err"></div>
+      <div id="os_upgrade" hidden>
+        <div class="row" style="margin-top:6px"><button id="os_upgrade_btn" type="button"
+          title="apt update + unattended-upgrade on each Pi, in the background; no reboot">Upgrade OS (both Pis)</button></div>
+        <pre id="os_upgrade_log" style="white-space:pre-wrap; font-size:11px; margin:4px 0 0"></pre>
+      </div>
     </section>
   </aside>
 </main>
@@ -343,11 +352,54 @@ async function poll() {
     const old = Object.entries(s.os_upgrade_days || {})        // OS-upgrade reminder
       .filter(([, d]) => d == null || d > s.os_upgrade_warn_days)
       .map(([h, d]) => d == null ? `${h}: no OS upgrade recorded` : `${h}: ${Math.round(d)} days since the last OS upgrade`);
-    $("upgrade_warn").textContent = old.length ? old.join("; ") + ". Run scripts/upgrade_pis.sh." : "";
+    $("upgrade_warn").textContent = old.length ? old.join("; ") + ". Upgrade with the button below or scripts/upgrade_pis.sh." : "";
     if (s.mount !== mountOn) { mountOn = !!s.mount; $("mount").hidden = !mountOn; pollMount(); }
   } catch (e) { $("error").textContent = "status: " + e; }
 }
 poll(); setInterval(poll, 2000);
+
+// ---- OS upgrade (on the Pis; GET/POST /api/os_upgrade) ----
+// The button starts the upgrade on both Pis at once (each in its own systemd unit, so it
+// carries on if this tab closes or the hub restarts). While one runs, the page polls
+// every 3 s and shows each Pi's state with the end of its log. Hidden off a Pi.
+let upgradeTimer = null, upgradeWatchUntil = 0;
+const fmtTime = t => t ? new Date(t * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}) : "?";
+function showUpgrade(st) {
+  const hosts = Object.entries(st);
+  $("os_upgrade").hidden = !hosts.length;
+  const running = hosts.some(([, s]) => s.state === "running");
+  $("os_upgrade_btn").disabled = running;
+  $("os_upgrade_log").textContent = hosts.filter(([, s]) => s.state !== "none").map(([h, s]) => {
+    const head = {running: `upgrading since ${fmtTime(s.started)}…`,
+                  done: `upgraded at ${fmtTime(s.finished)}`,
+                  failed: `UPGRADE FAILED at ${fmtTime(s.finished)}`,
+                  interrupted: `upgrade started ${fmtTime(s.started)} was cut off (power or reboot); run it again`,
+                  unreachable: `can't reach it: ${s.error}`}[s.state] || s.state;
+    const reboot = s.reboot_needed ? "; reboot needed" : "";
+    const tail = ["running", "failed", "interrupted"].includes(s.state) ? (s.log || []).slice(-4) : [];
+    return [`${h}: ${head}${reboot}`, ...tail.map(l => "  " + l)].join("\n");
+  }).join("\n");
+  return running;
+}
+function pollUpgrade() {
+  clearTimeout(upgradeTimer);
+  fetch("/api/os_upgrade").then(r => r.json()).then(st => {
+    if (showUpgrade(st) || Date.now() < upgradeWatchUntil) upgradeTimer = setTimeout(pollUpgrade, 3000);
+  }).catch(() => { if (Date.now() < upgradeWatchUntil) upgradeTimer = setTimeout(pollUpgrade, 5000); });
+}
+$("os_upgrade_btn").addEventListener("click", async () => {
+  if (!confirm("Upgrade the OS packages on both Pis now? It runs in the background for several minutes " +
+               "(longer on the Zero) and can slow the camera. Moves nothing and doesn't reboot.")) return;
+  $("os_upgrade_btn").disabled = true;
+  try {
+    const r = await fetch("/api/os_upgrade", {method: "POST"});
+    const j = await r.json();
+    $("os_upgrade_log").textContent = r.ok ? Object.entries(j).map(([h, v]) => `${h}: ${v}`).join("\n") : j.error;
+  } catch (e) { $("os_upgrade_log").textContent = "upgrade request failed: " + e.message; }
+  upgradeWatchUntil = Date.now() + 20000;       // keep polling until the runs show up
+  upgradeTimer = setTimeout(pollUpgrade, 1500);
+});
+pollUpgrade();
 
 // ---- Mount panel (shown when the server has --mount) ----
 // Hold a button (or an arrow key) to move; release stops. While held, a jog heartbeat

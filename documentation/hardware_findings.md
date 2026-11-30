@@ -1423,6 +1423,14 @@ messages:
   failing.
 - State after deploying: both Pis' logins and the page say "no OS upgrade recorded"
   until `upgrade_pis.sh` is first run (not run yet; left to the user).
+- Later the same day: an **Upgrade OS** button on the camera page (user's choice of
+  a passwordless sudoers rule over typing the password into the page, which would
+  cross the LAN as plain HTTP). Both Pis get `/usr/local/sbin/roboscope-os-upgrade`
+  and a sudoers rule for that one command; `upgrade_pis.sh` now uses it too and no
+  longer asks for a password. The button starts it as a transient systemd unit on
+  each Pi (outside the Zero camera service's IP filter, which blocks all outside
+  traffic) and the page shows progress. Accepted risk: anyone who can open the page
+  can start an upgrade.
 
 ## 2026-11-29: camera gain: analogue to ~12x, digital above
 - Question: libcamera accepts AnalogueGain 1-63.94 for the OV5647; is all of it real

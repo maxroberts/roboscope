@@ -74,6 +74,12 @@ Details:
       POST /api/mount/stop       {"axis": optional}: stop now
       POST /api/mount/calibrate  encoder LED calibration (~9 s, motors turn slightly)
                                  Mount refusals and faults → 409 with "error".
+      GET  /api/os_upgrade       {hostname: OS-upgrade state, log tail, days} for this
+                                 Pi and (hub) the Zero; {} off a Pi (os_upgrade_state)
+      POST /api/os_upgrade       start the OS upgrade on this Pi and (hub) the Zero, via
+                                 the passwordless roboscope-os-upgrade command →
+                                 {hostname: "started" | "already running" | "failed
+                                 to start: ..."}; 409 off a Pi
       GET  /api/locate           star centroid in a *fresh* frame (one whose exposure
                                  started after the request, with the current exposure
                                  and gain). Query: k_sigma, min_snr, timeout_s.
@@ -124,7 +130,9 @@ import argparse
 import io
 import json
 import logging
+import os
 import socket
+import subprocess
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -453,6 +461,44 @@ class CameraServer:
                 "max_preview_fps": ({k: self.source.max_preview_fps(k) for k in PREVIEW_SIZES}
                                     if hasattr(self.source, "max_preview_fps") else None)}
 
+    def os_upgrade(self) -> dict:
+        """GET /api/os_upgrade: {hostname: state} for this Pi and, on the hub, the Zero.
+
+        See os_upgrade_state. The Zero's part comes from its own /api/os_upgrade
+        (RemoteSource.os_upgrade, which also refreshes the Zero's upgrade age in
+        status()); if it can't be reached, its entry is {"state": "unreachable"}.
+        """
+        out = os_upgrade_state()
+        if hasattr(self.source, "os_upgrade"):
+            try:
+                out.update(self.source.os_upgrade())
+            except (OSError, ValueError) as e:
+                out[self._upstream_name()] = {"state": "unreachable", "error": str(e)}
+        return out
+
+    def start_os_upgrade(self) -> dict:
+        """POST /api/os_upgrade: start the OS upgrade here and, on the hub, on the Zero.
+
+        Returns {hostname: "started" | "already running" | "failed to start: ..."}.
+        Both are started at once (each Pi downloads over its own network); progress is
+        read with os_upgrade(). Raises RuntimeError off a Pi with no upstream (nothing
+        to upgrade).
+        """
+        out = {socket.gethostname(): start_os_upgrade_here()} if _on_pi() else {}
+        if hasattr(self.source, "start_os_upgrade"):
+            try:
+                out.update(self.source.start_os_upgrade())
+            except (OSError, ValueError) as e:
+                out[self._upstream_name()] = f"failed to start: {e}"
+        if not out:
+            raise RuntimeError("not on a Raspberry Pi: no OS to upgrade")
+        log.info("OS upgrade requested: %s", out)
+        return out
+
+    def _upstream_name(self) -> str:
+        """The upstream Pi's hostname, as its status reported it, else "camera Pi"."""
+        return next(iter(self.info.get("upstream_os_upgrade_days", {})), "camera Pi")
+
 
 OS_UPGRADE_STAMP = Path("/var/lib/roboscope/last-os-upgrade")   # touched by upgrade_pis.sh
 OS_UPGRADE_WARN_DAYS = 30           # the page warns past this (as upgrade-age.py does)
@@ -467,16 +513,89 @@ def os_upgrade_days(stamp: Path = OS_UPGRADE_STAMP) -> dict:
     (with the Zero's value added on the hub; see RemoteSource.info). Off a Raspberry Pi
     (e.g. the synthetic source on the Mac) there is nothing to upgrade, so it is empty.
     """
-    try:
-        if "Raspberry Pi" not in PI_MODEL.read_text():
-            return {}
-    except OSError:
+    if not _on_pi():
         return {}
     try:
         days = round((time.time() - stamp.stat().st_mtime) / 86400, 1)
     except OSError:
         days = None
     return {socket.gethostname(): days}
+
+
+def _on_pi() -> bool:
+    """True on a Raspberry Pi (PI_MODEL names one), where there is an OS to upgrade."""
+    try:
+        return "Raspberry Pi" in PI_MODEL.read_text()
+    except OSError:
+        return False
+
+
+# The OS upgrade the page's button starts (POST /api/os_upgrade). The command is the one
+# thing the login user may run as root without a password (sudoers rule from the Pis'
+# provision.sh); it starts the upgrade as its own systemd unit and returns at once
+# (hardware/*/rootfs/usr/local/sbin/roboscope-os-upgrade, which writes STATE and LOG).
+OS_UPGRADE_CMD = ("sudo", "-n", "/usr/local/sbin/roboscope-os-upgrade", "start")
+OS_UPGRADE_STATE = Path("/var/lib/roboscope/os-upgrade.json")
+OS_UPGRADE_LOG = Path("/var/log/roboscope-os-upgrade.log")
+OS_UPGRADE_LOG_LINES = 12           # log lines sent to the page
+
+
+def os_upgrade_state(state: Path = OS_UPGRADE_STATE, log_file: Path = OS_UPGRADE_LOG,
+                     stamp: Path = OS_UPGRADE_STAMP) -> dict:
+    """{hostname: this Pi's OS-upgrade state} for GET /api/os_upgrade; {} off a Pi.
+
+    The state is roboscope-os-upgrade's STATE file ("state": "running", "done" or
+    "failed", "pid", "started", "finished", "reboot_needed"), or {"state": "none"} if
+    no upgrade has run through it. "running" with its pid gone becomes "interrupted"
+    (the Pi lost power or rebooted mid-upgrade). Added: "log" (the last
+    OS_UPGRADE_LOG_LINES lines of its log) and "days" (as os_upgrade_days).
+    """
+    if not _on_pi():
+        return {}
+    try:
+        st = json.loads(state.read_text())
+    except (OSError, ValueError):
+        st = {"state": "none"}
+    if st.get("state") == "running" and not _pid_alive(st.get("pid")):
+        st["state"] = "interrupted"
+    try:
+        st["log"] = log_file.read_text(errors="replace").splitlines()[-OS_UPGRADE_LOG_LINES:]
+    except OSError:
+        st["log"] = []
+    st["days"] = next(iter(os_upgrade_days(stamp).values()), None)
+    return {socket.gethostname(): st}
+
+
+def _pid_alive(pid) -> bool:
+    """Whether process `pid` exists (it's root's, so "not permitted" also means alive)."""
+    try:
+        os.kill(int(pid), 0)
+    except PermissionError:
+        return True
+    except (OSError, TypeError, ValueError, OverflowError):
+        return False
+    return True
+
+
+def start_os_upgrade_here() -> str:
+    """Start this Pi's OS upgrade (OS_UPGRADE_CMD); returns what happened, as text.
+
+    "started" or "already running"; otherwise a failure message (e.g. no sudoers rule
+    yet: provisioning hasn't been re-run since the button was added). Never raises for
+    those, so the hub can still try the Zero.
+    """
+    try:
+        r = subprocess.run(OS_UPGRADE_CMD, capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return f"failed to start: {e}"
+    if r.returncode == 0:
+        return "started"
+    if r.returncode == 2:
+        return "already running"
+    msg = (r.stderr or r.stdout).strip() or f"exit {r.returncode}"
+    if "password is required" in msg:
+        msg += " (no sudoers rule: re-run this Pi's deploy script to provision it)"
+    return f"failed to start: {msg}"
 
 
 def _cpu_temp() -> float | None:
@@ -578,6 +697,8 @@ def _make_handler(srv: CameraServer):
                     self._stream(q.get("type") == "octet")
                 elif url.path == "/api/mount" and srv.mount is not None:
                     self._json(srv.mount.status())
+                elif url.path == "/api/os_upgrade":
+                    self._json(srv.os_upgrade())
                 else:
                     self._json({"error": "not found"}, 404)
             except TimeoutError as e:
@@ -608,6 +729,8 @@ def _make_handler(srv: CameraServer):
                     self._json(m.stop(body.get("axis")))
                 elif path == "/api/mount/calibrate" and m is not None:
                     self._json(m.calibrate())
+                elif path == "/api/os_upgrade":
+                    self._json(srv.start_os_upgrade())
                 else:
                     self._json({"error": "not found"}, 404)
             except (ValueError, TypeError) as e:

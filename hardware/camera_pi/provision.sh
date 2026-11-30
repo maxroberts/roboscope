@@ -15,6 +15,11 @@
 #      - etc/apt/apt.conf.d/20auto-upgrades: automatic apt update and upgrade off (scripts/upgrade_pis.sh upgrades).
 #      - etc/update-motd.d/95-roboscope-upgrade-age + usr/local/lib/roboscope/
 #        upgrade-age.py: "N days since the last OS upgrade" at each SSH login.
+#      - usr/local/sbin/roboscope-os-upgrade (mode 755): the OS upgrade itself, run by
+#        the camera page's button (through the hub) and scripts/upgrade_pis.sh. Plus
+#        /etc/sudoers.d/roboscope-os-upgrade (written here, not in rootfs, for the
+#        login user; checked with visudo first): that user may run this one command
+#        as root without a password.
 #      - etc/apt/apt.conf.d/52roboscope-unattended-upgrades: allow Raspbian/RPi origins
 #        (the policy of upgrade_pis.sh, which runs unattended-upgrade).
 #      - etc/systemd/system/roboscope-camera.service: the camera server.
@@ -90,10 +95,23 @@ echo "== config files"
     case "$f" in
         */NetworkManager/system-connections/*) mode=600 ;;
         */update-motd.d/*) mode=755 ;;                 # run at each SSH login
+        */sbin/*) mode=755 ;;                          # roboscope-os-upgrade
     esac
     install -D -o root -g root -m "$mode" "rootfs/$f" "/${f#./}"
     echo "  /${f#./}"
 done
+# The login user may run roboscope-os-upgrade (and only that) as root without a
+# password: the camera page's upgrade button and upgrade_pis.sh use it. Checked with
+# visudo before it goes live, since a broken sudoers file would lock out sudo.
+rule="${SUDO_USER:-max} ALL=(root) NOPASSWD: /usr/local/sbin/roboscope-os-upgrade"
+printf '# Deployed by roboscope provision.sh; edit it there.\n%s\n' "$rule" > /etc/sudoers.d/.roboscope-os-upgrade.new
+if visudo -cqf /etc/sudoers.d/.roboscope-os-upgrade.new; then
+    install -o root -g root -m 440 /etc/sudoers.d/.roboscope-os-upgrade.new /etc/sudoers.d/roboscope-os-upgrade
+    echo "  /etc/sudoers.d/roboscope-os-upgrade"
+else
+    echo "sudoers rule invalid; not installed" >&2
+fi
+rm -f /etc/sudoers.d/.roboscope-os-upgrade.new
 # OS maintenance yields to the telescope (usr/local/lib/roboscope/maintenance-dropin.conf
 # and maintenance-ok.py): link the drop-in into each maintenance unit present here.
 # Linked before the daemon-reload below, which picks them up.

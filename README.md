@@ -54,8 +54,32 @@ uv run python scripts/camera_view.py --synthetic  # simulated camera and mount, 
 scripts/camera_view_via_host.sh                  # same tunnel with plain ssh, shared on the LAN
 scripts/deploy_camera_pi.sh <Zero IP>            # push Zero config + camera server
 scripts/deploy_host_pi.sh --code-only <3B+ IP>   # push code to the 3B+, restart the hub
-scripts/upgrade_pis.sh <3B+ IP>                  # OS upgrade on both Pis (manual; no automatic upgrades)
+scripts/upgrade_pis.sh <3B+ IP>                  # OS upgrade on both Pis (or the page's Upgrade OS button)
 ```
+
+### Sudo on the Pis
+Both Pis use SSH keys only, and their sudo password (the same on both) is never stored in
+the repo or in any file. It is needed in two ways:
+- **Provisioning** (`deploy_camera_pi.sh`, `deploy_host_pi.sh` without `--code-only`,
+  `flat_field_run.sh`): each asks for the password once at a terminal, or reads it from
+  stdin when not run from one, and passes it to `sudo -S` over SSH.
+- **OS upgrades need no password.** Provisioning installs `/usr/local/sbin/roboscope-os-upgrade`
+  and a sudoers rule (`/etc/sudoers.d/roboscope-os-upgrade`) that lets the login user run
+  that one command as root without a password. The camera page's Upgrade OS button and
+  `upgrade_pis.sh` both use it. Anyone who can open the camera page can therefore start
+  an upgrade, but run nothing else as root.
+
+To let scripts (and Claude Code) run provisioning without typing the password each time,
+keep it in the macOS Keychain and pipe it in:
+```sh
+security add-generic-password -a max -s roboscope-pi-sudo -w     # once; prompts for it
+security find-generic-password -s roboscope-pi-sudo -w | scripts/deploy_host_pi.sh <3B+ IP>
+```
+Claude Code may read that item only through an allow rule you add yourself, e.g.
+`Bash(security find-generic-password -s roboscope-pi-sudo -w)` in
+`.claude/settings.local.json` (git-ignored). It never prints the password or writes it to
+a file. Removing the Keychain item (`security delete-generic-password -s
+roboscope-pi-sudo`) or the rule takes that access away.
 
 From Python:
 ```python
@@ -185,8 +209,9 @@ with connect() as cam:                     # the hub: direct on the 3B+, else SS
 - `hardware/camera_pi/`: the focuser camera's Pi Zero W (`roboscopeCam.local`, Pi OS
   Lite Trixie, OV5647). This folder is the source of truth for its setup: `rootfs/`
   config files plus `provision.sh`, pushed and applied by `scripts/deploy_camera_pi.sh`
-  (key-only SSH, no automatic upgrades (`scripts/upgrade_pis.sh` upgrades both Pis; logins
-  and the camera page say how long ago), Bluetooth off, a USB gadget link to the host (opened as
+  (key-only SSH, no automatic upgrades (the camera page's Upgrade OS button or `scripts/upgrade_pis.sh`
+  upgrades both Pis, through a passwordless sudo rule for that one command
+  (`rootfs/usr/local/sbin/roboscope-os-upgrade`); logins and the camera page say how long ago), Bluetooth off, a USB gadget link to the host (opened as
   soon as the gadget loads, which fixed a one-way link after cold power-ups, plus a watchdog),
   boot-time trims that took boot from ~3 min to ~1¼ min, and the camera server and its
   systemd unit, which runs `roboscope.camera` copied to /opt/roboscope). Its README covers
@@ -196,7 +221,7 @@ with connect() as cam:                     # the hub: direct on the 3B+, else SS
   (`roboscope.local`, Pi OS Lite 64-bit Trixie). It holds the Uno by USB serial and the
   camera Zero by its USB link. As with the camera Pi, `rootfs/` config plus
   `provision.sh` are applied by `scripts/deploy_host_pi.sh`:
-  - key-only SSH, no automatic upgrades (`scripts/upgrade_pis.sh`), Bluetooth off and
+  - key-only SSH, no automatic upgrades (Upgrade OS button or `scripts/upgrade_pis.sh`), Bluetooth off and
     boot trims;
   - a static address on the camera link;
   - uv, and an SSH key authorized on the Zero;

@@ -55,8 +55,9 @@ experimental results are in `documentation/hardware_findings.md`.
   colour shading (moves the mount up to ±0.3° az / ±0.2° alt through the hub, guarded
   to 0.5°; stops the Zero's camera server for a few minutes) and rewrite
   `src/roboscope/camera/lens_shading_ng102.json`; then redeploy the camera Pi.
-- `scripts/upgrade_pis.sh [host_pi] [camera_host]`: OS upgrade on both Pis (sudo
-  password once, or on stdin; the Zero via the 3B+). Automatic upgrades are off on both
+- `scripts/upgrade_pis.sh [host_pi] [camera_host]`: OS upgrade on both Pis (no password:
+  a sudoers rule allows `/usr/local/sbin/roboscope-os-upgrade` only; the Zero via the
+  3B+). The camera page's Upgrade OS button does the same in the background. Automatic upgrades are off on both
   (user's choice, 2026-11-29); logins and the camera page warn after 30 days.
 - `scripts/camera_view_via_host.sh [--private] [host_pi]`: live view through an SSH
   tunnel to the camera hub on the 3B+, with plain ssh (no repo needed). By default the

@@ -14,6 +14,17 @@ Details:
         WARNING past 30 days or when no upgrade is recorded;
       - server.os_upgrade_days and the status: empty off a Pi; on a "Pi" the days or
         None; the hub's status also carries the upstream Zero's value.
+    The page's Upgrade OS button:
+      - roboscope-os-upgrade (the root command; identical on both Pis) parses, refuses
+        any argument but start/run, and refuses to run as non-root (its real work was
+        checked on the Pis);
+      - server.os_upgrade_state: {} off a Pi; "none", "running" (live pid),
+        "interrupted" (pid gone), "done" with the log tail and days;
+      - start_os_upgrade_here maps the command's exits to "started", "already
+        running" and failure messages (with a hint when sudo wants a password);
+      - /api/os_upgrade: {} and 409 off a Pi; on the hub, GET and POST merge this
+        Pi's and the Zero's answers, GET refreshes the Zero's upgrade age in the
+        status, and an unreachable Zero is reported as such.
 """
 
 import subprocess
@@ -119,3 +130,125 @@ def test_os_upgrade_days_in_status(tmp_path, monkeypatch):
             hub.stop()
     finally:
         up.stop()
+
+
+# ---- the page's OS-upgrade button (roboscope-os-upgrade, server /api/os_upgrade) ----
+
+UPGRADE_CMD = "usr/local/sbin/roboscope-os-upgrade"
+
+
+def test_upgrade_command_same_on_both_pis_and_refuses_other_arguments():
+    a = ROOT / "camera_pi/rootfs" / UPGRADE_CMD
+    assert a.read_bytes() == (ROOT / "host_pi/rootfs" / UPGRADE_CMD).read_bytes()
+    subprocess.run(["bash", "-n", str(a)], check=True)
+    # sudo lets the user pass any arguments: only start and run are accepted.
+    for args in ([], ["--help"], ["run; rm -rf /"]):
+        assert subprocess.run(["bash", str(a), *args], capture_output=True).returncode == 64
+    if subprocess.run(["id", "-u"], capture_output=True, text=True).stdout.strip() != "0":
+        assert subprocess.run(["bash", str(a), "start"], capture_output=True).returncode == 1
+
+
+def fake_pi(tmp_path, monkeypatch):
+    model = tmp_path / "model"
+    model.write_text("Raspberry Pi 3 Model B Plus Rev 1.3")
+    monkeypatch.setattr(server_mod, "PI_MODEL", model)
+
+
+def test_os_upgrade_state(tmp_path, monkeypatch):
+    import json
+    import os
+    import socket
+
+    state, log_file, stamp = tmp_path / "state.json", tmp_path / "log", tmp_path / "stamp"
+    monkeypatch.setattr(server_mod, "PI_MODEL", tmp_path / "absent")
+    assert server_mod.os_upgrade_state(state, log_file, stamp) == {}      # not a Pi
+    fake_pi(tmp_path, monkeypatch)
+    host = socket.gethostname()
+    assert server_mod.os_upgrade_state(state, log_file, stamp) == {
+        host: {"state": "none", "log": [], "days": None}}
+    log_file.write_text("".join(f"line {i}\n" for i in range(20)))
+    state.write_text(json.dumps({"state": "running", "pid": os.getpid(), "started": 1,
+                                 "finished": None, "reboot_needed": False}))
+    st = server_mod.os_upgrade_state(state, log_file, stamp)[host]
+    assert st["state"] == "running" and st["log"] == [f"line {i}" for i in range(8, 20)]
+    state.write_text(json.dumps({"state": "running", "pid": 2 ** 22 + 1, "started": 1}))
+    assert server_mod.os_upgrade_state(state, log_file, stamp)[host]["state"] == "interrupted"
+    stamp.touch()
+    state.write_text(json.dumps({"state": "done", "pid": 1, "started": 1, "finished": 2,
+                                 "reboot_needed": True}))
+    st = server_mod.os_upgrade_state(state, log_file, stamp)[host]
+    assert st["state"] == "done" and st["reboot_needed"] and st["days"] == 0.0
+
+
+@pytest.mark.parametrize("cmd, result", [
+    (("true",), "started"),
+    (("sh", "-c", "exit 2"), "already running"),
+    (("sh", "-c", "echo 'sudo: a password is required' >&2; exit 1"),
+     "failed to start: sudo: a password is required (no sudoers rule"),
+    (("/nonexistent/cmd",), "failed to start: "),
+])
+def test_start_os_upgrade_here(monkeypatch, cmd, result):
+    monkeypatch.setattr(server_mod, "OS_UPGRADE_CMD", cmd)
+    assert server_mod.start_os_upgrade_here().startswith(result)
+
+
+def http(url: str, post: bool = False):
+    import json
+    import urllib.error
+    import urllib.request
+
+    req = urllib.request.Request(url, data=b"{}" if post else None,
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return r.status, json.load(r)
+    except urllib.error.HTTPError as e:
+        return e.code, json.load(e)
+
+
+def test_os_upgrade_api_off_a_pi(tmp_path, monkeypatch):
+    monkeypatch.setattr(server_mod, "PI_MODEL", tmp_path / "absent")
+    srv = CameraServer(SyntheticSource(), "127.0.0.1", 0, CameraSettings(exposure_ms=5.0)).start()
+    try:
+        base = f"http://127.0.0.1:{srv.address[1]}/api/os_upgrade"
+        assert http(base) == (200, {})
+        code, body = http(base, post=True)
+        assert code == 409 and "not on a Raspberry Pi" in body["error"]
+    finally:
+        srv.stop()
+
+
+def test_hub_forwards_os_upgrade_to_the_zero(tmp_path, monkeypatch):
+    fake_pi(tmp_path, monkeypatch)
+    monkeypatch.setattr(server_mod, "os_upgrade_days", lambda: {"zero": None})
+    up = CameraServer(SyntheticSource(), "127.0.0.1", 0, CameraSettings(exposure_ms=5.0)).start()
+    # Both servers share this module, so the Zero's side is faked on its instance.
+    up.os_upgrade = lambda: {"zero": {"state": "running", "days": 0.0, "log": ["x"]}}
+    up.start_os_upgrade = lambda: {"zero": "started"}
+    hub = None
+    try:
+        remote = RemoteSource(f"http://127.0.0.1:{up.address[1]}")
+        remote.info()
+        monkeypatch.setattr(server_mod, "os_upgrade_days", lambda: {"hub": 3.0})
+        monkeypatch.setattr(server_mod, "os_upgrade_state",
+                            lambda: {"hub": {"state": "done", "days": 3.0, "log": []}})
+        monkeypatch.setattr(server_mod, "start_os_upgrade_here", lambda: "already running")
+        hub = CameraServer(remote, "127.0.0.1", 0, CameraSettings(exposure_ms=5.0)).start()
+        base = f"http://127.0.0.1:{hub.address[1]}/api/os_upgrade"
+        assert hub.status()["os_upgrade_days"] == {"hub": 3.0, "zero": None}
+        import socket
+        assert http(base, post=True) == (
+            200, {socket.gethostname(): "already running", "zero": "started"})
+        code, st = http(base)
+        assert code == 200 and st["hub"]["state"] == "done" and st["zero"]["state"] == "running"
+        # Reading it refreshed the Zero's upgrade age in the status (was None).
+        assert hub.status()["os_upgrade_days"] == {"hub": 3.0, "zero": 0.0}
+        up.stop()
+        up = None
+        code, st = http(base)                 # Zero gone: reported, not an error
+        assert code == 200 and st["zero"]["state"] == "unreachable"
+    finally:
+        if hub:
+            hub.stop()
+        if up:
+            up.stop()
