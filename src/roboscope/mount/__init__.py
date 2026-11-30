@@ -1,7 +1,8 @@
-"""Mount control: talk to the AudioStar handbox over RS-232 with the LX200 protocol.
+"""Mount control: our own Uno motor controller (main path), and the older AudioStar handbox.
 
 Details:
-    Layers, bottom to top:
+    The handbox path (LX200 over RS-232, kept for diagnostics) comes first below, then the
+    main path (`controller`, `jog`, `goto`). Layers, bottom to top:
       - `protocol`: pure formatting/parsing of LX200 strings and sign conventions
         (east-positive longitude, ISO UTC offset; Meade's opposite conventions are
         converted here).
@@ -17,6 +18,12 @@ Details:
         served by the camera hub (`roboscope.camera.server --mount`) for the camera
         page's Mount panel: a dead man's switch on browser heartbeats, speed clamped
         to the firmware cap, no soft limits (user's choice for this supervised tool).
+        It also runs scripted gotos (`goto(az, alt)`): inside a ±10° travel window
+        around where the page last steered, held by firmware soft limits too, and
+        cancelled by any manual command.
+      - `goto`: `run_goto`, the backlash-consistent goto behind it. It slews to a
+        pre-point, then always finishes each axis moving in + (the approach
+        direction), with slow nudges to a 0.01° tolerance.
 
     Typical use (main path, our controller):
         with MotorController.open("/dev/cu.usbmodem113301") as mc:

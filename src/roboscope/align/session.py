@@ -18,8 +18,10 @@ Details:
 
     Interfaces (duck-typed, so hardware and simulation plug in the same way):
       - `mount.goto(MountAngles)` moves and blocks until settled;
-        `mount.position() -> MountAngles`. The motion layer is responsible for safety
-        limits and backlash handling.
+        `mount.position() -> MountAngles`. The mount is responsible for travel limits
+        and backlash handling. On the hardware that's `HubMount`, whose gotos run on
+        the hub (`roboscope.mount.goto`: same final approach direction every time,
+        ±10° travel window).
       - `finder.locate() -> (px, py) | None`: pixel of the single bright star in the
         current frame, or None. For a narrow camera that's "brightest blob above a
         threshold"; isolation is what makes that unambiguous.

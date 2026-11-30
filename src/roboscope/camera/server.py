@@ -20,7 +20,10 @@ Details:
       - **Any machine, `--source synthetic`:** for development and the tests.
     With `--mount DEVICE` (the hub: the Uno at /dev/ttyACM0; or `sim`), the page also
     steers the mount: hold-to-move buttons through /api/mount*, handled by
-    roboscope.mount.jog.MountJog (dead man's switch, speed cap; see there).
+    roboscope.mount.jog.MountJog (dead man's switch, speed cap; see there). The same
+    object runs scripted gotos (/api/mount/goto, used by align.HubMount): backlash-
+    consistent, inside a travel window around where the page last steered, and
+    cancelled by any manual command.
     At startup with `--source remote`, `main()` waits for the Zero to answer
     (`wait_for_upstream`) before it opens the mount, because opening the port resets the
     Uno and a crash-looping hub reset it repeatedly while the motor boards booted.
@@ -73,6 +76,10 @@ Details:
                                  move for MountJog.HOLD_S more; repeat while held
       POST /api/mount/stop       {"axis": optional}: stop now
       POST /api/mount/calibrate  encoder LED calibration (~9 s, motors turn slightly)
+      POST /api/mount/goto       {"az": deg, "alt": deg} (mount degrees): start a goto
+                                 in the background → mount status; poll GET
+                                 /api/mount's "goto" for the outcome. 400 if outside
+                                 the travel window. A jog, stop or calibrate cancels it.
                                  Mount refusals and faults → 409 with "error".
       GET  /api/os_upgrade       {hostname: OS-upgrade state, log tail, days} for this
                                  Pi and (hub) the Zero; {} off a Pi (os_upgrade_state)
@@ -729,11 +736,13 @@ def _make_handler(srv: CameraServer):
                     self._json(m.stop(body.get("axis")))
                 elif path == "/api/mount/calibrate" and m is not None:
                     self._json(m.calibrate())
+                elif path == "/api/mount/goto" and m is not None:
+                    self._json(m.goto(float(body["az"]), float(body["alt"])))
                 elif path == "/api/os_upgrade":
                     self._json(srv.start_os_upgrade())
                 else:
                     self._json({"error": "not found"}, 404)
-            except (ValueError, TypeError) as e:
+            except (ValueError, TypeError, KeyError) as e:
                 log.warning("POST %s %s rejected: %s", path, body, e)
                 self._json({"error": str(e)}, 400)
             except Exception as e:     # mount refusals (ControllerError) and port faults
@@ -809,16 +818,21 @@ def make_mount(device: str):
 
     Imports roboscope.mount (absolute, and pyserial) only here, so the camera package
     still runs on the Zero, where it is installed alone as `roboscope_camera` and never
-    gets --mount. Counts per degree come from config/hardware_calibration.json.
+    gets --mount. Counts per degree and the goto travel window
+    (mount.test_motion_limit_deg) come from config/hardware_calibration.json.
     """
     from roboscope.calibration import HardwareCalibration
     from roboscope.mount.controller import MotorController, SimulatedController
-    from roboscope.mount.jog import MountJog
+    from roboscope.mount.jog import DEFAULT_LIMIT_DEG, MountJog
 
-    cpd = HardwareCalibration.load().counts_per_degree()
+    cal = HardwareCalibration.load()
+    cpd = cal.counts_per_degree()
+    limit = cal.get("mount", "test_motion_limit_deg").value or DEFAULT_LIMIT_DEG
     if device == "sim":
-        return MountJog(lambda: MotorController(SimulatedController(), counts_per_degree=cpd))
-    return MountJog(lambda: MotorController.open(device, counts_per_degree=cpd))
+        return MountJog(lambda: MotorController(SimulatedController(), counts_per_degree=cpd),
+                        limit_deg=limit)
+    return MountJog(lambda: MotorController.open(device, counts_per_degree=cpd),
+                    limit_deg=limit)
 
 
 def wait_for_upstream(source, retry_s: float = 3.0) -> None:

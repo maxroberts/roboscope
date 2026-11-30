@@ -30,7 +30,9 @@
   closed tab or lost network stops it too). ■, Space or Esc stops both axes; leaving
   the tab or window stops them as well. Speed in °/s, default from the server, clamped
   there to each axis's maximum. The presets are the AudioStar handbox's speeds 1–8,
-  from the NG manual's "Slew Speeds" table (°/s). Positions are mount degrees from the controller's
+  from the NG manual's "Slew Speeds" table (°/s). A "goto" line shows a scripted goto
+  (POST /api/mount/goto, e.g. from align.HubMount): its state, phase and target, and
+  the travel window's anchor. Any button, arrow key or Stop cancels it. Positions are mount degrees from the controller's
   zero, not sky coordinates, and which way "+" turns each axis isn't verified yet. Two error lines: a rejected setting stays shown until
   the next accepted change; below it, the camera's current capture error (status
   last_error, empty once captures succeed again) or a failed status poll. Below those, a reminder when a Pi's OS hasn't been upgraded
@@ -478,10 +480,18 @@ function showMount(m) {
     "moving °/s": `az ${fmt(v.az, 3)}, alt ${fmt(v.alt, 3)}`,
     "max °/s": mountMax ? `az ${mountMax.az}, alt ${mountMax.alt}` : "–",
     calibrated: m.calibrated == null ? "–" : String(m.calibrated), busy: m.busy || "no",
+    goto: gotoText(m.goto, m.goto_window),
   });
   const hint = m.calibrated === false
     ? "encoders not calibrated: click Calibrate encoders (needed after every mount power-up; moves are refused until then)" : "";
   $("m_error").textContent = [hint, m.error, ...(m.events || [])].filter(Boolean).join("\n");
+}
+function gotoText(g, w) {
+  if (!g || g.state === "idle") return "–";
+  const t = g.target ? ` to az ${g.target.az.toFixed(3)}, alt ${g.target.alt.toFixed(3)}` : "";
+  const ph = g.state === "running" && g.phase ? ` (${g.phase})` : "";
+  const a = w && w.anchor ? `; window ±${w.limit_deg}° around az ${w.anchor.az.toFixed(2)}, alt ${w.anchor.alt.toFixed(2)}` : "";
+  return `${g.state}${ph}${t}${g.message ? ": " + g.message : ""}${a}`;
 }
 async function pollMount() {
   if (!mountOn) return;

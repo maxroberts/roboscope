@@ -22,6 +22,10 @@ Details:
     `CameraClient.locate()` matches the finder interface `align.AlignmentSession` expects:
     full-sensor pixel (x, y) of the star in a fresh frame, or None. `find_star()` returns
     the whole server result (flux, SNR, saturation, frame metadata).
+    With a hub run with `--mount`, `mount()`, `mount_goto()` and `mount_stop()` reach
+    the mount: `mount_goto` starts a goto and (by default) polls until it ends, raising
+    CameraError unless it finished. `align.HubMount` wraps them as the mount interface
+    `AlignmentSession` expects.
     Only stdlib + numpy, so it also imports cleanly on the Pis.
 """
 
@@ -162,6 +166,43 @@ class CameraClient:
                     "gain": float(h["X-Gain"]), "seq": int(h["X-Seq"]),
                     "start_ns": int(h["X-Start-Ns"])}
         return img, meta
+
+    def mount(self) -> dict:
+        """Mount status from the hub (see MountJog.status); CameraError if no mount."""
+        return self._json("/api/mount")
+
+    def mount_stop(self) -> dict:
+        """Stop both axes now (also cancels a running goto)."""
+        return self._json("/api/mount/stop", {})
+
+    def mount_goto(self, az_deg: float, alt_deg: float, wait: bool = True,
+                   timeout_s: float = 120.0, poll_s: float = 0.2) -> dict:
+        """Go to mount angles (degrees from the controller's zero); see MountJog.goto.
+
+        With `wait` (default), polls until the goto ends and returns its "goto" record
+        (with "error_deg", final position − target). Without, returns the status at
+        once.
+
+        Raises:
+            CameraError: refused (outside the travel window: HTTP 400; not calibrated,
+                busy, ...: 409), or it ended "failed" or "cancelled", or didn't end
+                within `timeout_s` (the mount is then stopped).
+        """
+        s = self._json("/api/mount/goto", {"az": az_deg, "alt": alt_deg})
+        if not wait:
+            return s
+        deadline = time.monotonic() + timeout_s
+        while True:
+            g = self.mount()["goto"]
+            if g["state"] != "running":
+                break
+            if time.monotonic() > deadline:
+                self.mount_stop()
+                raise CameraError(f"goto to ({az_deg}, {alt_deg}) didn't end in {timeout_s} s; stopped")
+            time.sleep(poll_s)
+        if g["state"] != "done":
+            raise CameraError(f"goto {g['state']}: {g.get('message', '')}")
+        return g
 
     def close(self) -> None:
         if self.tunnel:

@@ -5,7 +5,9 @@ as `roboscope.local`). It drives the Arduino motor controller over USB serial, a
 runs the **camera hub**: it takes frames from the camera Pi Zero over the Zero's USB
 gadget link (by default the Zero's hardware-encoded JPEG stream, passed through; raw
 frames for locate and the raw view), runs locate and serves the camera UI, whose
-Mount panel steers the telescope through the Uno. This folder is the source of
+Mount panel steers the telescope through the Uno. The hub also runs scripted gotos
+(`POST /api/mount/goto`, used by `align.HubMount`) within ±10° of where the page last
+steered. This folder is the source of
 truth for its setup: a freshly flashed card plus `scripts/deploy_host_pi.sh` should
 reproduce it. Don't edit config on the Pi directly; edit it here and redeploy.
 
@@ -68,8 +70,10 @@ the camera hub. `--code-only` repeats just the code sync and the restart.
   tunnel on the LAN by default, so further computers need no key, just the printed URL.
   - Measured with one viewer (2026-11-26): ~10% CPU here; from the Mac, 30 ms round
     trip, 2 fps preview, locate ~0.5 s.
-- **Power is marginal.** Every supply tried trips the Pi's under-voltage flag under
-  load, which slows the CPU from 1.4 GHz to 600 MHz. It runs from a bench supply at
-  5.25 V for now; the Uno and the Zero are powered from the Pi's USB ports. Details:
-  hardware_findings.md, "2026-11-26: host Pi (3B+) bring-up and its power supply".
+- **Power was marginal.** At 5.25 V and below, every supply tried tripped the Pi's
+  under-voltage flag under load, which slows the CPU from 1.4 GHz to 600 MHz. The bench
+  supply was raised to 5.5 V on 2026-11-27, and there have been no under-voltage events
+  since (checked again 2026-11-30). The Uno and the Zero are powered from the Pi's USB
+  ports. Details: hardware_findings.md, "2026-11-26: host Pi (3B+) bring-up and its
+  power supply" and "2026-11-27 06:28 PST: 3B+ supply raised from 5.25 V to 5.5 V".
   Check with `vcgencmd get_throttled` (`0x0` is healthy).

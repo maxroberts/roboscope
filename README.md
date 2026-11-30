@@ -1,7 +1,7 @@
 # roboscope
 
-Self-calibrating, camera-guided control for a Meade StarNavigator NG telescope (AudioStar
-handbox). The goal is to go from "it's 19:32 on this date in this ZIP code, align
+Self-calibrating, camera-guided control for a Meade StarNavigator NG telescope, whose
+AudioStar handbox is replaced by our own Arduino motor controller. The goal is to go from "it's 19:32 on this date in this ZIP code, align
 yourself, point at Saturn" to a centered, tracked target, using plate solving to correct
 the mount's backlash, slip and alignment errors.
 
@@ -14,25 +14,31 @@ the mount's backlash, slip and alignment errors.
     serves a 30 fps colour live view, raw frames and star centroids, with colour
     shading corrected through the scope.
   - Camera page: it steers the mount and starts OS upgrades.
-- **Simulation only:** the sky model and star alignment.
+  - Hub gotos (the mount adapter): backlash-consistent final approach; 2° moves in
+    5–7 s, ending within 0.0075° by the encoders; cancelled by Stop; ±10° window
+    (2026-11-30).
+- **Simulation only:** the sky model and star alignment (`HubMount` connects
+  alignment to the hub's gotos, but no session has run on the hardware yet).
 - **Not done yet:** the camera hasn't seen a star. Backlash, slip, plate scale and the
   pointing model's hardware terms are unmeasured.
 - **Next:**
-  1. the mount adapter that connects alignment to the real motors;
-  2. a daytime test on distant scenery;
-  3. the IMU on the tube
+  1. a daytime test on distant scenery: plate scale, roll, and true backlash and
+     slip, from image shifts during gotos;
+  2. the IMU on the tube
      ([documentation/hardware_plan_imu.md](documentation/hardware_plan_imu.md));
-  4. the first night on stars.
+  3. the first night on stars.
 
 See [documentation/PLAN.md](documentation/PLAN.md) (progress note of 2026-11-30) and
 [documentation/hardware_findings.md](documentation/hardware_findings.md).
 
 ## Prerequisites
 - [uv](https://docs.astral.sh/uv/) (installs Python 3.12 for you)
-- For hardware work, both of these:
-  - a USB-serial adapter
-  - an RJ10↔DB9 cable to the AudioStar's RS-232 port (wiring:
-    [documentation/IMG_3502.gif](documentation/IMG_3502.gif))
+- For hardware work: the host Pi (3B+) with the Uno motor controller and the camera Zero
+  on its USB ports (`hardware/host_pi/`, `hardware/camera_pi/`), and an SSH key on the
+  3B+.
+- Only for the older handbox diagnostics: a USB-serial adapter and an RJ10↔DB9 cable to
+  the AudioStar's RS-232 port (wiring:
+  [documentation/IMG_3502.gif](documentation/IMG_3502.gif)).
 
 ## Setup
 ```sh
@@ -42,7 +48,10 @@ uv run pytest
 ```
 
 ## Usage
-Read-only hardware probe. It never moves the scope, but may switch the handbox to
+The everyday path is the camera hub on the 3B+ (live view, mount steering, gotos); see
+below. The handbox scripts here are diagnostics from before the handbox was replaced.
+
+Read-only handbox probe. It never moves the scope, but may switch the handbox to
 high-precision display:
 ```sh
 uv run python scripts/probe_mount.py --list                      # find the cable's port
@@ -99,11 +108,16 @@ from roboscope.camera import connect
 with connect() as cam:                     # the hub: direct on the 3B+, else SSH tunnel
     cam.set(exposure_ms=50, gain=4)
     print(cam.find_star())                 # centroid in full-sensor px, SNR, ...
+    print(cam.mount()["degrees"])          # mount degrees from the controller's zero
+    cam.mount_goto(1.0, 0.5)               # moves the mount (needs --mount on the hub)
 ```
+`mount_goto` moves the telescope. Gotos stay within ±10° of where the camera page last
+steered, and the page's Stop cancels them.
 
 ## Codebase architecture
-- `src/roboscope/mount/`: talks to the AudioStar handbox (LX200 protocol, 9600 8N1).
-  Layers, bottom to top:
+- `src/roboscope/mount/`: moves the mount. The main path is our Uno controller
+  (`controller.py`, `jog.py`, `goto.py`, below). The older AudioStar handbox path
+  (LX200 protocol, 9600 8N1) is kept for diagnostics, in layers from bottom to top:
   - `protocol.py`: pure string formatting/parsing. Converts Meade's west-positive
     longitude and inverted UTC offset to standard conventions.
   - `transport.py`: serial I/O with locking, timeouts, stale-input flushing, and raw
@@ -118,13 +132,29 @@ with connect() as cam:                     # the hub: direct on the 3B+, else SS
     - a keepalive for the firmware watchdog;
     - encoder-feedback `move_by`;
     - `SimulatedController` for tests.
-  - `jog.py`: `MountJog`, hold-to-move steering for the camera page (the hub's
-    `--mount /dev/ttyACM0`). The page sends jog heartbeats while a button is held; an
+  - `jog.py`: `MountJog`, the hub's mount service (`--mount /dev/ttyACM0`):
+    hold-to-move steering for the camera page, and scripted gotos. The page sends jog heartbeats while a button is held; an
     axis without one for 0.6 s is stopped. Speed in °/s (default 1, capped at the
     firmware's 12000 counts/s: Az 3.89, Alt 2.84 °/s; raised from 1300 to 6500 on
     2026-11-26 and to 12000 on 2026-11-27, see `documentation/mount_speed_limits.md`).
     The presets are the AudioStar handbox's speeds 1–8 (NG manual). For this supervised tool the
     user lifted both soft limits and chose no Sun check (2026-11-26).
+    Gotos (`POST /api/mount/goto`, mount degrees) follow the rules for scripted
+    motion instead:
+    - they stay within ±10° (`mount.test_motion_limit_deg`) of an anchor, the position
+      where the page last steered, enforced in software and by firmware soft limits
+      during the move;
+    - any jog, Stop or calibrate cancels them;
+    - the hub doesn't know where the sky is, so the Sun check is the caller's
+      (`AlignmentSession` does it).
+  - `goto.py`: `run_goto`, the backlash-consistent goto:
+    - slew to a pre-point 0.5° short of the target;
+    - approach at 0.25°/s, always in + on both axes, so gear slack is taken up the
+      same way every time;
+    - nudge at 0.05°/s to within 0.01°.
+
+    On the hardware (2026-11-30): 2° gotos in 5–7 s, ending within 0.0075° by the
+    encoders (true pointing still needs the camera).
   - The handbox path (`driver.py`) is kept for reference and diagnostics. With it, the
     handbox does its own gotos and tracking, and roboscope only corrects it. Commands
     marked *unverified* in `driver.py` still need confirming on hardware.
@@ -147,6 +177,8 @@ with connect() as cam:                     # the hub: direct on the 3B+, else SS
   - `spiral_offsets`: search pattern.
   - `AlignmentSession`: visits isolated alignment stars nearest-first, spiral-searches,
     records observations and refits.
+  - `HubMount`: the real mount for a session. Gotos and positions go through the hub
+    (`CameraClient.mount_goto`); the star finder is `CameraClient.locate`.
   - Tested end-to-end in simulation (`tests/test_align.py`); not yet on hardware.
     Simulated accuracy is an upper bound, since real errors (backlash, unmodelled
     effects) will dominate.
@@ -177,8 +209,9 @@ with connect() as cam:                     # the hub: direct on the 3B+, else SS
       (`preview_size`, with measured per-size fps limits) and renders the preview.
       Either way it finds the star
       (`starfind.py`, numpy only) and serves the UI. Loopback only. With `--mount` it
-      also serves `/api/mount*` for the page's Mount panel (`mount/jog.py`), and holds
-      the Uno's serial port while it runs.
+      also serves `/api/mount*` for the page's Mount panel and for gotos
+      (`mount/jog.py`, `mount/goto.py`), and holds the Uno's serial port while it
+      runs.
   - Clients use the hub: `CameraClient` (`client.py`), whose `locate()` is
     `AlignmentSession`'s star finder (`connect()`: direct on the 3B+, SSH tunnel to
     `roboscope.local` elsewhere), and `scripts/camera_view.py` /
@@ -189,9 +222,20 @@ with connect() as cam:                     # the hub: direct on the 3B+, else SS
     imports and need only numpy and the stdlib.
   - `SyntheticSource` simulates the camera for tests and for running the UI without
     the Pis. `tests/test_camera_remote.py` runs the Zero → hub chain in one process.
-- Planned packages: `motion` (backlash-aware moves, hardware adapters), `solve`,
-  `safety` (see the plan). The whole package will run on a Raspberry Pi attached to the telescope.
-- `tests/`: pytest suite. Protocol conversions, plus the driver against the simulator.
+- Planned packages (see the plan):
+  - `motion`: slip detection, tracking and cable-wrap limits (backlash-consistent
+    gotos already exist, in `mount/goto.py`);
+  - `solve`;
+  - `safety`.
+
+  The hub (camera and mount) runs on the 3B+ at the telescope. Alignment and scripts
+  reach it from any machine through `roboscope.camera.connect()`.
+- `tests/`: pytest suite, all without hardware:
+  - the handbox protocol and driver;
+  - the motor controller, steering and gotos against `SimulatedController`;
+  - sky, alignment and calibration;
+  - the camera server, hub chain and star finder (`SyntheticSource`);
+  - the Pi maintenance scripts.
 - `scripts/probe_mount.py`: read-only hardware probe and cable comparison.
 - `scripts/flat_field_run.sh` (moves the mount slightly; with `flat_field_move.py` on
   the 3B+ and `flat_field_capture.py` on the Zero) and `scripts/flat_field_fit.py`:
@@ -241,7 +285,7 @@ with connect() as cam:                     # the hub: direct on the 3B+, else SS
 
   The same script syncs the repo to `~/roboscope` on the Pi, runs `uv sync` and
   restarts the hub.
-  Its power supply is still marginal (see its README).
+  Its power supply was marginal until it was raised to 5.5 V (see its README).
 - `notebooks/`: numbered exploration notebooks for hardware bring-up and experiments.
 - `documentation/`:
   - `PLAN.md`: the staged plan.
@@ -265,6 +309,14 @@ with connect() as cam:                     # the hub: direct on the 3B+, else SS
     Not built yet.
   - Meade protocol PDFs and the cable wiring diagram.
 
-Key external interface: the Meade LX200/Autostar serial protocol (9600 8N1), documented
-in `documentation/TelescopeProtocol_2010-10.pdf`. Earlier proof-of-concept code lives
-outside this repo in `../Telescope Control/`.
+Key external interfaces:
+- the NG's HBX motor bus, driven by the Uno (`documentation/telescope_interface.md`,
+  `documentation/wiring_hbx_uno.md`);
+- the Uno firmware's line protocol over USB serial (header of
+  `firmware/mount_controller/mount_controller.ino`);
+- the hub's HTTP API (header of `src/roboscope/camera/server.py`).
+
+The Meade LX200/Autostar serial protocol
+(`documentation/TelescopeProtocol_2010-10.pdf`) matters only for the handbox
+diagnostics. Earlier proof-of-concept code lives outside this repo in
+`../Telescope Control/`.

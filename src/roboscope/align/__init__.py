@@ -14,25 +14,30 @@ Details:
       search, observe, refit. Mount and star finder are duck-typed, so the hardware
       (MotorController + camera) and the simulation in tests/test_align.py plug in
       the same way.
+    - `hub_mount`: `HubMount`, the real mount for a session: gotos and positions
+      through the camera hub (`CameraClient.mount_goto`), where the backlash-consistent
+      motion, travel window and soft limits live (`roboscope.mount.goto`, `jog`).
 
     Observation sources are interchangeable: a narrow camera's star centroid (via
     CameraFrame), a wide camera's plate solve (a direction directly), or the tube's
     accelerometer and magnetometer (coarse, large σ). They all become `Observation`s.
 
-    Not yet here: backlash handling (motion layer), automatic camera-frame calibration
-    (scale/roll from two exposures with a known move between them), and the hardware
-    adapters.
+    Not yet here: automatic camera-frame calibration (scale/roll from two exposures
+    with a known move between them), and a script that runs a session on the
+    hardware (`HubMount` + `CameraClient.locate`). Backlash is handled by the hub's goto (same final approach direction
+    every time); its size is still unmeasured.
 """
 
 from roboscope.align.camera_frame import CameraFrame
 from roboscope.align.model import (
     HARDWARE_TERMS, TERM_ORDER, FitReport, MountAngles, Observation, PointingModel,
 )
+from roboscope.align.hub_mount import HubMount
 from roboscope.align.search import spiral_offsets
 from roboscope.align.session import AlignmentResult, AlignmentSession, StarResult
 
 __all__ = [
     "AlignmentResult", "AlignmentSession", "CameraFrame", "FitReport", "HARDWARE_TERMS",
-    "MountAngles",
+    "HubMount", "MountAngles",
     "Observation", "PointingModel", "StarResult", "TERM_ORDER", "spiral_offsets",
 ]

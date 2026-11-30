@@ -76,7 +76,7 @@ def test_limits_roundtrip_and_refusal(mc, sim):
 
 def test_limit_stop_arrives_as_event_not_reply(mc, sim):
     mc.set_limits_deg("az", -1, 0.2)
-    mc.set_speed("az", 0.4)                      # cap is 1300 counts/s ≈ 0.42°/s Az
+    mc.set_speed("az", 0.4)                      # ≈ 1234 counts/s, under the 12000 cap
     time.sleep(0.5)
     assert any("EVT limit az" in e for e in mc.events)
     assert mc.hello() == "mount_controller v2"   # replies stay in sync after an event

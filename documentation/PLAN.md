@@ -261,7 +261,15 @@ superseded: the handbox is no longer used. Where things stand:
 - **Next steps, in order:**
   1. **Mount adapter.** Connect the alignment code's `goto`/`position` to
      `MotorController`, approaching every target from the same direction so backlash
-     is taken up consistently.
+     is taken up consistently. *Built 2026-11-30 and tested in simulation:*
+     - `mount/goto.py`, run by the hub's `MountJog.goto` (POST /api/mount/goto);
+     - `align.HubMount` gives `AlignmentSession` its mount through
+       `CameraClient.mount_goto`;
+     - gotos stay within ±10° of where the page last steered.
+
+     On the hardware (2026-11-30): seven 2° gotos all done, in 5–7 s, within 0.0075°
+     by the encoders. Stop cancelled a goto mid-slew, and the window refused a +9.5°
+     target (hardware_findings.md).
   2. **Daytime test on distant scenery, well away from the Sun.** Measure plate scale,
      roll, and backlash and slip from image shifts.
   3. **IMU on the tube:** a Pololu MinIMU-9 on the camera Zero's I2C, giving absolute
@@ -288,7 +296,8 @@ Decided (2026-11-24):
 - The handbox is used only as a dumb motor bridge (move/stop/readback). Long term,
   replace it by driving the motor bus directly (telescope_interface.md §5). Two
   independent sources now describe that bus (EQMOD-ETX code; A. Johansen on DS mounts).
-  Next concrete step: sniff the real handbox ↔ NG base traffic with a ~$10 logic
+  *(Superseded 2026-11-24: an Uno drove the motor bus directly with no sniffing; see
+  hardware_plan_motor_controller.md.)* Next concrete step: sniff the real handbox ↔ NG base traffic with a ~$10 logic
   analyzer and PulseView. If it matches, a microcontroller replaces the handbox and
   gives us raw encoder counts (~0.73″/count on DS mounts), motor PWM and an
   encoder-error flag.

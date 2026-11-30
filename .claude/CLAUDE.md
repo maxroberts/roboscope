@@ -25,8 +25,9 @@ experimental results are in `documentation/hardware_findings.md`.
 - Host computer: Pi 3B+ `max@roboscope.local` (192.168.0.197), Pi OS Lite 64-bit
   Trixie, SSH keys only. Config in `hardware/host_pi/`, applied (with the code sync) by
   `scripts/deploy_host_pi.sh`. Uno at `/dev/ttyACM0`, camera Zero at 10.12.194.1 over
-  USB. Power is marginal (bench supply at 5.25 V): check `vcgencmd get_throttled`
-  during Uno or mount work. Planned solver camera: Pi HQ + 16–25 mm lens.
+  USB. Power was marginal: the bench supply was raised from 5.25 V to 5.5 V on 2026-11-27,
+  with no under-voltage events since (checked 2026-11-30). Still check `vcgencmd
+  get_throttled` during Uno or mount work. Planned solver camera: Pi HQ + 16–25 mm lens.
 - Serial link that works: the FTDI FT232R cable (`/dev/cu.usbserial-A9IDYQVP`) into the
   AudioStar's own RS-232 jack. AudioStar firmware A4S2 (Sep 21 2018). 800/800 queries
   OK, ~60 ms per query (2026-11-24). The second cable (PL2303) is untested on the
@@ -72,7 +73,10 @@ experimental results are in `documentation/hardware_findings.md`.
   locate or the "raw" view; the 3B+'s hub (`systemctl --user` service
   `roboscope-camera`) passes the stream through (or renders the raw view), locates
   and serves. With `--mount /dev/ttyACM0` (in its unit) the page's Mount panel
-  steers the mount (`roboscope.mount.jog`); the hub then holds the Uno's port, so
+  steers the mount (`roboscope.mount.jog`) and the hub runs scripted gotos
+  (POST /api/mount/goto, `mount/goto.py`; `align.HubMount` for alignment), kept
+  within ±10° (mount.test_motion_limit_deg) of where the page last steered, with
+  firmware limits; the hub then holds the Uno's port, so
   `systemctl --user stop roboscope-camera` on the 3B+ before scripts that open the Uno
   (mc_bench_test.py etc.). For that supervised tool only, the user lifted the soft
   limits (both axes) and chose no Sun check (2026-11-26); unattended tests keep both rules.

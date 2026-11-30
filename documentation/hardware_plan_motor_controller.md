@@ -29,8 +29,10 @@ limits (Phase 3) before any long-running motion. Details in hardware_findings.md
 - rate accuracy ±1.5% at 0.5×–60× sidereal;
 - encoder-feedback moves to ±0.025°.
 
-Remaining: backlash measurement and compensation (needs ground truth), and absolute
-references (camera/accelerometer). Background and sources
+Remaining: backlash measurement (needs ground truth), and absolute references
+(camera/IMU). *Update 2026-11-30:* backlash is now handled by approaching every goto
+target in the same direction (`roboscope.mount.goto`, served by the camera hub); its
+size is still unmeasured. Background and sources
 are in [telescope_interface.md](telescope_interface.md) §4–5.
 
 ## Why this is feasible

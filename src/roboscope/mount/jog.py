@@ -1,12 +1,17 @@
-"""Hold-to-move manual steering of the mount, for the camera page's mount panel.
+"""The hub's mount service: hold-to-move steering for the camera page, and gotos.
 
 Details:
     `MountJog` owns a `MotorController` (the Uno on the host Pi) for the camera hub
-    (`roboscope.camera.server --mount DEVICE`). The browser sends `jog(axis, direction,
-    speed)` repeatedly while a direction button is held (heartbeats, every ~0.2 s), and
-    `stop()` on release. It exists so a person can steer the telescope by eye from the
-    live view. It is not pointing logic: positions are mount degrees from the
-    controller's zero, not sky coordinates.
+    (`roboscope.camera.server --mount DEVICE`). Two ways to move:
+      - **Manual steering.** The browser sends `jog(axis, direction, speed)`
+        repeatedly while a direction button is held (heartbeats, every ~0.2 s), and
+        `stop()` on release, so a person can steer the telescope by eye from the live
+        view.
+      - **Goto** (`goto(az, alt)`, POST /api/mount/goto): a scripted, backlash-
+        consistent move to target mount angles, run in a background thread by
+        `goto.run_goto`. This is what `AlignmentSession` drives, through
+        `align.HubMount` and `CameraClient.mount_goto`. See "Goto safety" below.
+    Positions are mount degrees from the controller's zero, not sky coordinates.
 
     Safety, as specified by the user for this manual tool (2026-11-26):
       - **Dead man's switch.** An axis whose last heartbeat is older than HOLD_S
@@ -25,6 +30,25 @@ Details:
         where the telescope points, so nothing here could check it anyway.
       - The firmware's own checks still apply: speed cap, links, uncommanded motion.
 
+    Goto safety (the rules for scripted motion, .claude/CLAUDE.md):
+      - **Travel window.** Gotos stay within `limit_deg` (config
+        mount.test_motion_limit_deg, 10° since 2026-11-27) of an *anchor*: the position
+        at the first goto after the hub connected, the encoders were calibrated, or the
+        page jogged. So the person steering chooses where scripted motion happens, and
+        a series of gotos can't wander off. A target, or its approach pre-point,
+        farther than `limit_deg` − EDGE_MARGIN_DEG (1°) from the anchor is refused
+        (ValueError). During the goto the firmware soft limits are set to anchor ±
+        `limit_deg` as a second guard; the margin keeps the firmware's predictive
+        limit stop (0.3 s ahead) from tripping at slew speed. Afterwards the limits are
+        lifted again for manual steering.
+      - **Manual commands win.** A jog, Stop or calibrate cancels a running goto: the
+        axes are stopped and the goto thread sends nothing more (`GotoCancelled`).
+      - **No Sun check here.** The hub doesn't know where the mount points in the sky;
+        the caller that turns sky positions into mount angles checks the Sun
+        (`AlignmentSession` does, with `Sky.is_safe`).
+      - The firmware's own checks still apply, and a firmware event during a goto
+        stops it and marks it failed.
+
     Speeds are in degrees/s per axis, clamped to the firmware's cap (MAX_CPS counts/s
     ÷ counts per degree: Az ≈ 3.89°/s, Alt ≈ 2.84°/s with the 2026-11-24 calibration).
     The cap was raised from 1300 counts/s to 6500 on 2026-11-26 (the AudioStar
@@ -42,15 +66,17 @@ Details:
     after every mount power-up; the status reports `calibrated`.
 
     Used by: roboscope.camera.server (the /api/mount endpoints). Tested with
-    `SimulatedController` (tests/test_mount_jog.py).
+    `SimulatedController` (tests/test_mount_jog.py, tests/test_mount_goto.py).
 """
 
 import logging
+import math
 import threading
 import time
 from typing import Callable
 
 from .controller import AXES, ControllerError, MotorController
+from .goto import GotoCancelled, GotoParams, run_goto
 
 log = logging.getLogger(__name__)
 
@@ -60,25 +86,36 @@ RETRY_S = 5.0                   # reopen interval when the port has failed
 MAX_CPS = 12000.0               # firmware MAX_CPS (firmware/mount_controller; was 6500)
 UNLIMITED_COUNTS = 1_000_000_000      # ~236,000° or more: no soft limit (fits the int32)
 DEFAULT_SPEED_DPS = 1.0         # the user asked for a default at the fast end (1°/s)
+DEFAULT_LIMIT_DEG = 10.0        # goto travel window (config mount.test_motion_limit_deg)
+EDGE_MARGIN_DEG = 1.0           # gotos stay this far inside the firmware limits
 
 
 class MountJog:
-    """Hold-to-move steering on top of a MotorController (see module notes).
+    """Hold-to-move steering and gotos on top of a MotorController (see module notes).
 
     Args:
         open_controller: returns a connected MotorController; called by the loop (and
             again after a port failure). E.g. `lambda: MotorController.open(dev, cpd)`.
         hold_s, poll_s, retry_s: see the module constants.
+        limit_deg: goto travel window around the anchor (see "Goto safety").
+        goto_params: tuning for `goto.run_goto`.
 
-    Thread safety: HTTP threads call jog/stop/calibrate/status while the loop thread
-    polls; `_lock` guards the jog state, and MotorController serializes the serial
+    Thread safety: HTTP threads call jog/stop/calibrate/goto/status while the loop
+    thread polls and a goto thread may be moving; `_lock` guards the jog and goto state
+    and every motor command a goto sends, and MotorController serializes the serial
     traffic itself.
     """
 
     def __init__(self, open_controller: Callable[[], MotorController],
-                 hold_s: float = HOLD_S, poll_s: float = POLL_S, retry_s: float = RETRY_S):
+                 hold_s: float = HOLD_S, poll_s: float = POLL_S, retry_s: float = RETRY_S,
+                 limit_deg: float = DEFAULT_LIMIT_DEG, goto_params: GotoParams = GotoParams()):
         self._open = open_controller
         self.hold_s, self.poll_s, self.retry_s = hold_s, poll_s, retry_s
+        self.limit_deg, self.goto_params = limit_deg, goto_params
+        self.anchor: dict | None = None       # goto window centre, mount degrees
+        self.goto_state: dict = {"state": "idle"}
+        self._goto_thread: threading.Thread | None = None
+        self._goto_cancel = False
         self.mc: MotorController | None = None
         self.error = "connecting"
         self.pos = None                       # latest controller Position
@@ -121,6 +158,8 @@ class MountJog:
             raise ControllerError(f"mount busy: {self.busy}")
         v = direction * min(float(speed_dps), self.max_speed(axis))
         with self._lock:
+            self._cancel_goto_locked("jog")
+            self.anchor = None                # a manual move: the next goto re-anchors
             if v != self._speed[axis]:
                 mc.set_speed(axis, v)
                 self._speed[axis], self._sent[axis] = v, time.monotonic()
@@ -131,6 +170,7 @@ class MountJog:
         """Stop one axis or both, now (the page's release and Stop button)."""
         mc = self.mc
         with self._lock:
+            self._cancel_goto_locked("stop")
             for a in AXES if axis is None else (axis,):
                 self._speed[a], self._deadline[a] = 0.0, 0.0
             if mc is not None:
@@ -149,6 +189,7 @@ class MountJog:
         self.busy = "calibrating"
         try:
             leds = mc.calibrate()
+            self.anchor = None                # CAL zeroes the positions
             log.info("mount calibrated: %s", leds)
             self.pos = mc.position()          # so the reply shows calibrated, zeroed
         finally:
@@ -168,10 +209,133 @@ class MountJog:
             "max_speed_dps": {a: round(self.max_speed(a), 3) for a in AXES} if mc else None,
             "default_speed_dps": DEFAULT_SPEED_DPS,
             "events": (mc.events[-3:] if mc else []),
+            "goto": dict(self.goto_state),
+            "goto_window": {"anchor": self.anchor, "limit_deg": self.limit_deg,
+                            "usable_deg": self.limit_deg - EDGE_MARGIN_DEG},
         }
 
+    # -- goto --------------------------------------------------------------------
+
+    def goto(self, az_deg: float, alt_deg: float) -> dict:
+        """Start a goto to mount angles (az_deg, alt_deg) in the background; return status.
+
+        Poll `status()["goto"]` for the outcome: {"state": "running" | "done" |
+        "failed" | "cancelled", "target", "phase", "error_deg" (final position −
+        target, when done), "message", "started", "finished" (epoch s)}.
+
+        Raises:
+            ValueError: non-finite angles, or the target or its pre-point outside the
+                travel window (see "Goto safety").
+            ControllerError: not connected, busy calibrating, a goto already running,
+                encoders not calibrated, or a motor board not answering.
+        """
+        target = {"az": float(az_deg), "alt": float(alt_deg)}
+        if not all(math.isfinite(v) for v in target.values()):
+            raise ValueError("goto angles must be finite numbers")
+        mc = self.mc
+        if mc is None:
+            raise ControllerError(f"mount not connected: {self.error}")
+        if self.busy:
+            raise ControllerError(f"mount busy: {self.busy}")
+        with self._lock:
+            if self._goto_thread is not None and self._goto_thread.is_alive():
+                raise ControllerError("a goto is already running")
+            p = mc.position()
+            if not p.calibrated:
+                raise ControllerError("not calibrated: run Calibrate encoders first")
+            if not all(p.link.values()):
+                raise ControllerError("motor board not answering (mount off?)")
+            anchor = self.anchor or dict(p.degrees)
+            usable = self.limit_deg - EDGE_MARGIN_DEG
+            pre = self.goto_params.pre_point(target)
+            for a in AXES:
+                for name, v in (("target", target[a]), ("approach start", pre[a])):
+                    if abs(v - anchor[a]) > usable:
+                        raise ValueError(
+                            f"goto {name} {a} {v:.3f}° is {v - anchor[a]:+.3f}° from the "
+                            f"anchor ({anchor[a]:.3f}°); the window is ±{usable:g}°. Steer "
+                            f"there from the page first (that re-anchors)")
+            for a in AXES:                    # stop any jog, hold the window in firmware
+                self._speed[a], self._deadline[a] = 0.0, 0.0
+            mc.stop()
+            for a in AXES:
+                mc.set_limits_deg(a, anchor[a] - self.limit_deg, anchor[a] + self.limit_deg)
+            self.anchor = anchor
+            self._goto_cancel = False
+            self.goto_state = {"state": "running", "target": target, "phase": "",
+                               "error_deg": None, "message": "", "started": time.time(),
+                               "finished": None}
+            self._goto_thread = threading.Thread(target=self._goto_run, args=(mc, target),
+                                                 daemon=True, name="mount-goto")
+            self._goto_thread.start()
+        log.info("goto %s started (anchor %s)", target, anchor)
+        return self.status()
+
+    def _goto_command(self, fn):
+        """Run one goto motor command under the lock, unless the goto was cancelled."""
+        with self._lock:
+            if self._goto_cancel:
+                raise GotoCancelled()
+            return fn()
+
+    def _goto_phase(self, phase: str) -> None:
+        self.goto_state = {**self.goto_state, "phase": phase}
+
+    def _goto_run(self, mc: MotorController, target: dict) -> None:
+        """The goto thread: run_goto, then record the outcome and lift the limits."""
+        state, err, msg = "failed", None, ""
+        try:
+            err = run_goto(mc, target, self.goto_params,
+                           {a: self.max_speed(a) for a in AXES},
+                           self._goto_command, self._goto_phase)
+            state = "done"
+            tol = self.goto_params.tolerance_deg
+            off = {a: round(e, 4) for a, e in err.items() if abs(e) > tol}
+            if off:
+                msg = f"ended outside the {tol}° tolerance: {off}"
+        except GotoCancelled:
+            state = "cancelled"
+        except Exception as e:                     # ControllerError, or the port failed
+            msg = f"{type(e).__name__}: {e}"
+            log.error("goto %s failed: %s", target, msg)
+        with self._lock:
+            if self._goto_cancel:
+                state, msg = "cancelled", self.goto_state.get("message", "")
+            else:
+                self._lift_limits(mc)
+            self.goto_state = {
+                **self.goto_state, "state": state, "message": msg, "finished": time.time(),
+                "error_deg": {a: round(e, 5) for a, e in err.items()} if err else None}
+        log.info("goto %s %s %s %s", target, state, err or "", msg)
+
+    def _cancel_goto_locked(self, why: str) -> None:
+        """Cancel a running goto (caller holds `_lock`): stop the axes, lift the limits."""
+        t = self._goto_thread
+        if t is None or not t.is_alive() or self._goto_cancel:
+            return
+        self._goto_cancel = True
+        self.goto_state = {**self.goto_state, "message": f"cancelled by {why}"}
+        mc = self.mc
+        if mc is not None:
+            try:
+                mc.stop()
+            finally:
+                self._lift_limits(mc)
+        log.info("goto cancelled by %s", why)
+
+    @staticmethod
+    def _lift_limits(mc: MotorController) -> None:
+        """Open both soft limits again for manual steering (best effort)."""
+        for a in AXES:
+            try:
+                mc.command(f"LIMIT {a} {-UNLIMITED_COUNTS} {UNLIMITED_COUNTS}")
+            except Exception as e:             # logged; the next connect lifts them again
+                log.error("could not lift the %s limit after a goto: %s", a, e)
+
     def close(self) -> None:
-        """Stop the loop and the mount, and close the port."""
+        """Stop the loop and the mount (cancelling any goto), and close the port."""
+        with self._lock:
+            self._cancel_goto_locked("shutdown")
         self.running = False
         self._thread.join(timeout=2)
         if self.mc is not None:
@@ -185,6 +349,7 @@ class MountJog:
         # Lift both soft limits (see module notes).
         for a in AXES:
             mc.command(f"LIMIT {a} {-UNLIMITED_COUNTS} {UNLIMITED_COUNTS}")
+        self.anchor = None                    # the Uno reset re-zeroed the positions
         self.mc = mc
         log.info("mount connected: %s", mc.boot_line)
 

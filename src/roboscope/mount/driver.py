@@ -4,8 +4,9 @@ Details:
     `Mount` is the API the rest of roboscope uses to talk to the telescope. It turns
     typed requests into LX200 commands via `protocol` and sends them over a
     `transport.Transport`. It holds no pointing model: the handbox does gotos and
-    tracking, and higher layers (planned `align`) correct it with `sync_radec` and
-    `pulse_guide`.
+    tracking, and higher layers would correct it with `sync_radec` and `pulse_guide`.
+    Nothing does now: since 2026-11-24 the handbox is used only for diagnostics, and
+    all pointing goes through our own controller (`controller`, `goto`).
 
     Command coverage is limited to what the protocol doc marks as Autostar-supported.
     The exceptions are marked *unverified*: they come from community sources or the

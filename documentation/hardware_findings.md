@@ -1510,3 +1510,28 @@ messages:
   (centre/mid/edge) vs "flat" 0.75/0.96/1.11 and 0.71/0.94/1.14. Even across the frame.
   The overall tint is AWB's (on an almost all-green scene it chose ~3600 K: a little
   teal). "measured" is now the default.
+
+## 2026-11-30: hub gotos on hardware (mount adapter, first run)
+- Setup: Pis and mount freshly powered; the new code was deployed to the 3B+
+  (`deploy_host_pi.sh --code-only`); encoders calibrated through the hub (CAL); the
+  scope was where the user left it, so the goto anchor was the encoder zero. Power
+  stayed clean (`get_throttled` 0x0 before and after). The scripts ran on the 3B+
+  through `CameraClient` (scratch files, not committed).
+- Seven gotos within ±2° of the anchor (+az, back, +alt, back, two two-axis moves,
+  home), default `GotoParams`. The phases were slew at 2°/s, approach at 0.25°/s and
+  nudge at 0.05°/s, all ending in +. Results:
+  - All seven `done`, with no firmware events.
+  - 4.8–6.7 s per goto. A nudge was needed in 5 of 7.
+  - Final encoder error at most 0.0075° (27″), within the 0.01° tolerance. Azimuth
+    tends to end short (−0.005 to −0.007°), as the stop-early rule intends.
+  - These are *encoder* errors. Backlash and slip don't show in them, so true
+    pointing error still needs the camera (the daytime test).
+- Cancel: Stop, 0.8 s into a goto to +3° az, cancelled it.
+  - Azimuth coasted 0.27° after the Stop at 2°/s, then held still.
+  - The goto sent nothing more, and the soft limits were lifted again.
+  - At that moment altitude was at −0.93°. Its slew back to the pre-point (−0.5°)
+    runs until it passes the pre-point, then coasts, so it went about 0.4° beyond. That's harmless (the
+    approach just starts lower), but it costs ~1.7 s at 0.25°/s. Possible
+    refinement: a slower slew for short reversals.
+- Window: a goto to +9.5° az was refused (HTTP 400, "the window is ±9°"). The anchor
+  stayed at the zero.
