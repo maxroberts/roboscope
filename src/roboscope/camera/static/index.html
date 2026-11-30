@@ -1,6 +1,7 @@
 <!doctype html>
 <!--
-  roboscope camera viewer, served by roboscope.camera.server at "/".
+  roboscope telescope interface (camera view and settings, mount steering and gotos,
+  Pi status and OS upgrades), served by roboscope.camera.server at "/".
   Shows the preview in a canvas, scaled to the panel width. The page reads
   /stream?type=octet (the multipart stream labelled as plain bytes, which browsers
   stream to fetch() without special handling) and splits the parts itself, so it knows each frame's X-Seq and
@@ -24,7 +25,8 @@
   starts, measured 2026-11-29).
   It lets the user change CameraSettings (POST /api/settings),
   run a star locate (GET /api/locate), download a snapshot or a raw .npy frame, and
-  polls /api/status every 2 s. With a mount (server --mount; GET /api/mount answers),
+  polls /api/status every 2 s. When status.imu is true, a "Tube IMU page" link leads to
+  /imu (static/imu.html). With a mount (server --mount; GET /api/mount answers),
   a Mount panel steers it: hold ▲▼◀▶ or the arrow keys to move, release to stop
   (200 ms jog heartbeats; the server stops an axis 0.6 s after the last one, so a
   closed tab or lost network stops it too). ■, Space or Esc stops both axes; leaving
@@ -50,7 +52,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>roboscope camera</title>
+<title>roboscope telescope interface</title>
 <style>
   :root { --bg:#000; --panel:#120000; --fg:#c33; --dim:#722; --line:#300; --accent:#f44; }
   body.day { --bg:#1b1d21; --panel:#25282d; --fg:#e6e6e6; --dim:#9aa0a6; --line:#3a3e44; --accent:#7fb2ff; }
@@ -128,6 +130,7 @@
       <label>Preview size <select id="preview_size"><option value="full">full</option><option value="half">half</option><option value="quarter">quarter</option></select></label>
       <label>Preview fps <input id="preview_fps" type="number" min="0.1" max="30" step="0.5"> <span id="fps_max"></span></label>
       <label>Theme <button id="theme" type="button">day</button></label>
+      <a id="imu_link" href="/imu" hidden>Tube IMU page →</a>
     </section>
     <section>
       <h2>Actions</h2>
@@ -355,6 +358,7 @@ async function poll() {
       .filter(([, d]) => d == null || d > s.os_upgrade_warn_days)
       .map(([h, d]) => d == null ? `${h}: no OS upgrade recorded` : `${h}: ${Math.round(d)} days since the last OS upgrade`);
     $("upgrade_warn").textContent = old.length ? old.join("; ") + ". Upgrade with the button below or scripts/upgrade_pis.sh." : "";
+    $("imu_link").hidden = !s.imu;
     if (s.mount !== mountOn) { mountOn = !!s.mount; $("mount").hidden = !mountOn; pollMount(); }
   } catch (e) { $("error").textContent = "status: " + e; }
 }

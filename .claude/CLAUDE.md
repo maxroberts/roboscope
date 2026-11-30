@@ -58,14 +58,15 @@ experimental results are in `documentation/hardware_findings.md`.
   `src/roboscope/camera/lens_shading_ng102.json`; then redeploy the camera Pi.
 - `scripts/upgrade_pis.sh [host_pi] [camera_host]`: OS upgrade on both Pis (no password:
   a sudoers rule allows `/usr/local/sbin/roboscope-os-upgrade` only; the Zero via the
-  3B+). The camera page's Upgrade OS button does the same in the background. Automatic upgrades are off on both
-  (user's choice, 2026-11-29); logins and the camera page warn after 30 days.
-- `scripts/camera_view_via_host.sh [--private] [host_pi]`: live view through an SSH
+  3B+). The telescope interface's Upgrade OS button does the same in the background. Automatic upgrades are off on both
+  (user's choice, 2026-11-29); logins and the telescope interface warn after 30 days.
+- `scripts/camera_view_via_host.sh [--private] [host_pi]`: the telescope interface through an SSH
   tunnel to the camera hub on the 3B+, with plain ssh (no repo needed). By default the
   tunnel is open to the LAN (user's choice), so other computers just browse to
-  http://<this machine's IP>:47623/ with no key; anyone on the LAN can then change
-  camera settings while it runs. `--private` = loopback only.
-- `uv run python scripts/camera_view.py [--synthetic]`: camera live view and settings in
+  http://<this machine's IP>:47623/ (and `/imu` for the tube IMU) with no key; anyone
+  on the LAN can then change camera settings and steer the mount while it runs.
+  `--private` = loopback only.
+- `uv run python scripts/camera_view.py [--synthetic]`: the telescope interface in
   the browser, via an SSH tunnel to the camera hub on the 3B+ (`--host
   roboscopeCam.local` for the Zero's own server). Camera architecture: the Zero
   (`roboscope-camera` system service) serves the 3B+ only, over USB: by default a
@@ -76,7 +77,8 @@ experimental results are in `documentation/hardware_findings.md`.
   steers the mount (`roboscope.mount.jog`) and the hub runs scripted gotos
   (POST /api/mount/goto, `mount/goto.py`; `align.HubMount` for alignment), kept
   within ±10° (mount.test_motion_limit_deg) of where the page last steered, with
-  firmware limits; the hub then holds the Uno's port, so
+  firmware limits. The tube IMU (MinIMU-9 v3 on the Zero's I2C, `camera/imu.py`) is
+  sampled by the Zero's server, forwarded by the hub, and plotted at `/imu`. The hub then holds the Uno's port, so
   `systemctl --user stop roboscope-camera` on the 3B+ before scripts that open the Uno
   (mc_bench_test.py etc.). For that supervised tool only, the user lifted the soft
   limits (both axes) and chose no Sun check (2026-11-26); unattended tests keep both rules.
@@ -130,7 +132,7 @@ experimental results are in `documentation/hardware_findings.md`.
 - Current setup (2026-11-27): the tube and camera are mounted and wires are attached.
   Test motions (anything we script, on either axis) stay within 10° of their start;
   enforce it with the firmware soft limits (`set_limits_deg`) as well as the move
-  sizes. The user steering from the camera page is exempt (limits lifted there by
+  sizes. The user steering from the telescope interface is exempt (limits lifted there by
   their choice). This replaces the earlier ±45° azimuth rule. Size moves with the
   measured counts/° (Az ≈ 3,085, Alt ≈ 4,230; see hardware_findings.md) plus margin,
   never with an unverified ratio. A borrowed figure

@@ -10,7 +10,10 @@ The encoders sit on the motor side, so they can't see backlash or slip
 ([hardware_findings.md](hardware_findings.md)). The IMU and the camera are the two
 sensors that can.
 
-**Status:** plan (2026-11-30). The board is on hand but not wired, mounted or read yet.
+**Status (2026-11-30):** the software is built and tested against a fake I2C bus and a
+simulated IMU (`roboscope.camera.imu`, `/api/imu`, the `/imu` page). I2C enabling is in
+the Zero's provisioning. The board is being wired to a replacement Zero with header pins;
+it hasn't been read on hardware yet.
 It replaces the Adafruit LSM6DSOX listed in
 [hardware_plan_alignment_camera.md](hardware_plan_alignment_camera.md).
 
@@ -50,15 +53,22 @@ as the Zero.
 - Fix it so it can't shift. Its mounting offset from the optical axis is calibrated
   once (step 4) and must stay put afterwards.
 
-**Software** (same pattern as the camera):
-- **On the Zero:** a small reader, `roboscope.camera.imu`, using stdlib only (the
-  `I2C_SLAVE` ioctl on `/dev/i2c-1`), plus an `/api/imu` endpoint on the camera server.
-- **On the 3B+:** the hub forwards that endpoint, as it does the OS-upgrade calls.
-- **On the client:** `CameraClient.imu()` returns:
-  - tube altitude and roll, in degrees;
-  - magnetic heading;
-  - gyro rates;
-  - a sample timestamp.
+**Software** (same pattern as the camera; built 2026-11-30):
+- **On the Zero:** `roboscope.camera.imu` reads the board with stdlib only (the
+  `I2C_SLAVE` ioctl on `/dev/i2c-1`). The register settings follow Pololu's Arduino
+  drivers [3, 4]. An `ImuSampler` thread in the camera server reads it at 20 Hz into a
+  120 s buffer, served on `/api/imu`.
+- **On the 3B+:** the hub forwards `/api/imu` to the Zero.
+- **The `/imu` page** on the hub (`static/imu.html`) shows:
+  - the board's +x elevation and roll from gravity, |a|, a rough tilt-compensated
+    magnetic heading, and the sample rate;
+  - strip charts of all nine axes;
+  - per-axis mean, SD, min and max over the window (the SD is the noise to record in
+    step 2);
+  - CSV download.
+- **On the client:** `CameraClient.imu()` returns the raw samples: accelerometer in g,
+  gyro in °/s, magnetometer in raw counts, board frame. Turning them into tube
+  altitude and heading needs the mounting calibration (steps 3–4).
 - **Calibration** goes in the `imu` section of `config/hardware_calibration.json`:
   accelerometer offsets and scales, the magnetometer's hard- and soft-iron corrections,
   and the mounting offset.
@@ -67,6 +77,10 @@ as the Zero.
 1. **Enable I2C and identify the board.**
    - Add `dtparam=i2c_arm=on` and `i2c-tools` through `hardware/camera_pi/` (never only
      on the Pi), then redeploy.
+   - Done in `hardware/camera_pi/provision.sh` (2026-11-30), with i2c-dev loaded at boot
+     and the camera service in group `i2c`. It needs a reboot after deploying.
+   - The `/imu` page names the chips it found, or says why it can't read the board
+     (I2C off, nothing answering, a v2 board).
    - `i2cdetect -y 1` should show **0x6B and 0x1D for a v3**, or 0x6B, 0x19 and 0x1E for
      a v2.
    - Read the chips' WHO_AM_I registers as a second check.
@@ -81,7 +95,7 @@ as the Zero.
    moves with the sensor.
    - The fit needs a wide sweep in azimuth and altitude.
    - Scripted test motions are limited to 10°, so you'd steer the sweep yourself from
-     the camera page, where the limits are lifted.
+     the telescope interface, where the limits are lifted.
    - The reader only records during the sweep; it moves nothing.
 4. **Mounting offset and altitude checks.**
    - Compare IMU altitude with the side angle scale and with the encoders across the
@@ -116,3 +130,9 @@ as the Zero.
    product 2468. https://www.pololu.com/product/2468
 2. Pololu, *MinIMU-9 v2 Gyro, Accelerometer, and Compass (L3GD20 and LSM303DLHC
    Carrier)*, product 1268. https://www.pololu.com/product/1268
+3. Pololu, LSM303 Arduino library (`LSM303.cpp`, `LSM303.h`, `README.md`; read
+   2026-11-30). LSM303D registers, `enableDefault()` values, output order, and "16384
+   corresponds to approximately 1 g" at ±2 g. https://github.com/pololu/lsm303-arduino
+4. Pololu, L3G Arduino library (`L3G.cpp`, `L3G.h`, `README.md`; read 2026-11-30).
+   L3GD20H registers, `enableDefault()` values, and "114 corresponds to approximately 1
+   dps" at ±250 dps. https://github.com/pololu/l3g-arduino

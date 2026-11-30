@@ -22,7 +22,8 @@ Details:
     `CameraClient.locate()` matches the finder interface `align.AlignmentSession` expects:
     full-sensor pixel (x, y) of the star in a fresh frame, or None. `find_star()` returns
     the whole server result (flux, SNR, saturation, frame metadata).
-    With a hub run with `--mount`, `mount()`, `mount_goto()` and `mount_stop()` reach
+    `imu()` returns tube IMU samples (board frame; camera/imu.py). With a hub run with
+    `--mount`, `mount()`, `mount_goto()` and `mount_stop()` reach
     the mount: `mount_goto` starts a goto and (by default) polls until it ends, raising
     CameraError unless it finished. `align.HubMount` wraps them as the mount interface
     `AlignmentSession` expects.
@@ -166,6 +167,12 @@ class CameraClient:
                     "gain": float(h["X-Gain"]), "seq": int(h["X-Seq"]),
                     "start_ns": int(h["X-Start-Ns"])}
         return img, meta
+
+    def imu(self, after: int | None = None) -> dict:
+        """Tube IMU samples from /api/imu (see camera/imu.py for the JSON): newer than
+        `after`, or the last 10 s. Passive, so it doesn't wake the camera from idle."""
+        q = "passive=1" + ("" if after is None else f"&after={after}")
+        return self._json(f"/api/imu?{q}")
 
     def mount(self) -> dict:
         """Mount status from the hub (see MountJog.status); CameraError if no mount."""

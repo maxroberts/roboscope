@@ -1,6 +1,6 @@
 #!/bin/bash
 # Upgrade this Pi's OS packages: the one command the login user may run as root
-# without a password (sudoers rule written by provision.sh), so the camera page's
+# without a password (sudoers rule written by provision.sh), so the telescope interface's
 # "Upgrade OS" button and scripts/upgrade_pis.sh need no sudo password.
 # Deployed from the roboscope repo (hardware/{camera_pi,host_pi}/rootfs, identical
 # copies, mode 755); edit it there, not on the Pi.
@@ -22,7 +22,7 @@
 # "started", "finished" (epoch s or null), "reboot_needed"}. A "running" state whose
 # pid is gone means the run was cut off (e.g. power loss). On success it touches STAMP,
 # which drives the "N days since the last OS upgrade" reminders (upgrade-age.py, the
-# camera page). Exit status: apt's (0 = upgraded), 2 if already running.
+# telescope interface). Exit status: apt's (0 = upgraded), 2 if already running.
 set -uo pipefail
 SELF=/usr/local/sbin/roboscope-os-upgrade
 LOG=/var/log/roboscope-os-upgrade.log

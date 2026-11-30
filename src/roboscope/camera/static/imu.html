@@ -1,0 +1,334 @@
+<!doctype html>
+<!--
+  roboscope IMU page, served at /imu by the camera server (the hub on the 3B+, or the
+  Zero's own server). Live view of the tube IMU (Pololu MinIMU-9 v3 on the camera Zero's
+  I2C; roboscope/camera/imu.py), for bring-up and calibration.
+
+  Data: polls GET /api/imu?after=<last seq>&passive=1 every 200 ms (passive, so the page
+  doesn't wake the camera from idle mode), keeping up to 120 s of samples here. The first
+  request uses after=0 to get the server's whole buffer. Times on the charts are seconds
+  before the newest sample (the Zero's clock), so clock skew with this computer doesn't
+  matter. All values are in the IMU *board* frame: how the board sits on the tube isn't
+  calibrated yet.
+
+  Shows:
+    - Readouts (mean of the last 1 s): elevation of the board's +x axis above the
+      horizon and roll about it, from gravity; |a| in g (1.000 at rest when the scale is
+      right); heading of +x from the magnetometer, tilt-compensated but uncalibrated
+      (hard/soft iron, magnetic not true north), so only a rough guide; sample rate.
+    - Three strip charts on a shared time axis (window 10-120 s): accelerometer (g),
+      gyro (°/s), magnetometer (raw counts; it only updates at 6.25 Hz, so it steps).
+      x, y and z keep the same style everywhere: solid, dashed, dotted, with a legend
+      and a direct label at each line's end, so identity never rests on colour (the
+      night theme is all red). Hovering shows a crosshair on all three charts and the
+      values at that moment.
+    - A table per axis over the window: latest, mean, SD (sensor noise when the scope
+      is still), min, max. Refreshed once a second.
+    - Pause freezes the display (data keeps arriving); CSV downloads the window.
+  Theme: dim-red "night" by default, like the telescope interface; "day" uses the dark
+  categorical hues (blue, orange, aqua) from the dataviz reference palette (slots 1-3,
+  validated there against #191919; not re-validated on this page's #25282d).
+  Formulas: elevation = atan2(ax, hypot(ay, az)); roll = atan2(ay, az); heading from
+  E = m × a, N = a × E, heading = atan2(E·x̂, N·x̂) (0° = magnetic north, 90° = east).
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>roboscope IMU</title>
+<style>
+  :root { --bg:#000; --panel:#120000; --fg:#c33; --dim:#722; --line:#300; --accent:#f44;
+          --grid:#2a0000; --s1:#ff4d4d; --s2:#e03a3a; --s3:#c94848; }
+  body.day { --bg:#1b1d21; --panel:#25282d; --fg:#e6e6e6; --dim:#9aa0a6; --line:#3a3e44;
+             --accent:#7fb2ff; --grid:#33373d; --s1:#338ced; --s2:#e76624; --s3:#00a888; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.4 system-ui, sans-serif; }
+  header { display:flex; flex-wrap:wrap; gap:10px 16px; align-items:center; padding:10px 12px; }
+  header h1 { font-size:16px; margin:0; font-weight:600; }
+  header .status { color:var(--dim); flex:1 1 300px; }
+  header .err { color:var(--accent); }
+  select, button { background:var(--bg); color:var(--fg); border:1px solid var(--line); padding:4px 8px; font:inherit; }
+  button { cursor:pointer; } button:hover { border-color:var(--accent); }
+  a { color:var(--fg); }
+  main { display:grid; gap:12px; padding:0 12px 12px; }
+  section { background:var(--panel); border:1px solid var(--line); padding:10px; }
+  h2 { font-size:12px; text-transform:uppercase; letter-spacing:.08em; color:var(--dim); margin:0 0 6px; font-weight:600; }
+  .tiles { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:12px; }
+  .tile .v { font-size:28px; line-height:1.1; }
+  .tile .v small { font-size:14px; color:var(--dim); }
+  .tile .note { color:var(--dim); font-size:12px; }
+  .chart { position:relative; }
+  .chart canvas { width:100%; height:190px; display:block; }
+  .legend { display:flex; gap:14px; color:var(--dim); font-size:12px; margin:0 0 4px; }
+  .legend span { display:inline-flex; align-items:center; gap:5px; }
+  .legend svg { overflow:visible; }
+  .tip { position:absolute; pointer-events:none; background:var(--bg); border:1px solid var(--line);
+         padding:4px 8px; font-size:12px; font-variant-numeric:tabular-nums; white-space:nowrap; display:none; z-index:2; }
+  .tip b { font-weight:600; }
+  table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums; font-size:13px; }
+  th, td { padding:3px 8px; text-align:right; border-bottom:1px solid var(--line); }
+  th:first-child, td:first-child { text-align:left; }
+  th { color:var(--dim); font-weight:600; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Tube IMU</h1>
+  <a href="/">telescope interface</a>
+  <span class="status" id="status">connecting…</span>
+  <label>Window <select id="win">
+    <option value="10">10 s</option><option value="30" selected>30 s</option>
+    <option value="60">60 s</option><option value="120">120 s</option></select></label>
+  <button id="pause" type="button">Pause</button>
+  <button id="csv" type="button">CSV</button>
+  <button id="theme" type="button">day</button>
+</header>
+<main>
+  <section>
+    <h2>Now (mean of the last 1 s, board frame)</h2>
+    <div class="tiles">
+      <div class="tile"><div class="v" id="t_elev">–</div><div class="note">+x elevation (gravity)</div></div>
+      <div class="tile"><div class="v" id="t_roll">–</div><div class="note">roll about +x</div></div>
+      <div class="tile"><div class="v" id="t_amag">–</div><div class="note">|a|: 1.000 g at rest</div></div>
+      <div class="tile"><div class="v" id="t_head">–</div><div class="note">+x heading, magnetic, uncalibrated</div></div>
+      <div class="tile"><div class="v" id="t_rate">–</div><div class="note">sample rate</div></div>
+    </div>
+  </section>
+  <section><h2>Accelerometer (g)</h2><div class="legend"></div><div class="chart"><canvas id="c_acc"></canvas><div class="tip"></div></div></section>
+  <section><h2>Gyro (°/s)</h2><div class="legend"></div><div class="chart"><canvas id="c_gyr"></canvas><div class="tip"></div></div></section>
+  <section><h2>Magnetometer (raw counts, uncalibrated)</h2><div class="legend"></div><div class="chart"><canvas id="c_mag"></canvas><div class="tip"></div></div></section>
+  <section>
+    <h2>Over the window</h2>
+    <table><thead><tr><th>axis</th><th>latest</th><th>mean</th><th>SD</th><th>min</th><th>max</th><th>unit</th></tr></thead>
+      <tbody id="stats"></tbody></table>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const AXES = ["x", "y", "z"];
+const DASH = [[], [7, 4], [2, 3]];                 // x solid, y dashed, z dotted
+const KEEP_S = 120, POLL_MS = 200;
+// col: index of the x column in a sample row [seq, t, ax, ay, az, gx, gy, gz, mx, my, mz]
+const CHARTS = [
+  {id: "c_acc", col: 2, unit: "g", dp: 4, minSpan: 0.02},
+  {id: "c_gyr", col: 5, unit: "°/s", dp: 3, minSpan: 0.5},
+  {id: "c_mag", col: 8, unit: "counts", dp: 0, minSpan: 50},
+];
+let data = [], lastSeq = 0, frozen = null, hoverT = null, info = {};
+const view = () => frozen || data;
+const css = name => getComputedStyle(document.body).getPropertyValue(name).trim();
+const colors = () => [css("--s1"), css("--s2"), css("--s3")];
+
+// ---- legends (an SVG line sample in the series' colour and dash) ----
+function drawLegends() {
+  const c = colors();
+  for (const lg of document.querySelectorAll(".legend"))
+    lg.innerHTML = AXES.map((a, i) =>
+      `<span><svg width="22" height="6"><line x1="0" y1="3" x2="22" y2="3" stroke="${c[i]}" stroke-width="2" stroke-dasharray="${DASH[i].join(" ")}"/></svg>${a}</span>`).join("");
+}
+
+// ---- data ----
+async function poll() {
+  try {
+    const r = await fetch(`/api/imu?passive=1&after=${lastSeq}`);
+    if (!r.ok) throw new Error(r.status === 404 ? "this server has no IMU (--imu off?)" : `HTTP ${r.status}`);
+    const j = await r.json();
+    info = j;
+    if (j.seq < lastSeq) { data = []; }             // server restarted: start over
+    for (const row of j.samples) if (row[0] > lastSeq) data.push(row);
+    if (j.samples.length) lastSeq = j.samples[j.samples.length - 1][0];
+    if (data.length) {
+      const tEnd = data[data.length - 1][1];
+      let k = 0; while (k < data.length && data[k][1] < tEnd - KEEP_S) k++;
+      if (k) data = data.slice(k);
+    }
+    showStatus(j.available ? "" : j.error);
+  } catch (e) {
+    showStatus(String(e.message || e));
+  }
+  if (!frozen) drawAll();
+  setTimeout(poll, POLL_MS);
+}
+function showStatus(err) {
+  const s = $("status");
+  const age = data.length ? (Date.now() / 1000 - data[data.length - 1][1]) : null;
+  s.innerHTML = (info.model ? info.model : "") +
+    (age != null ? ` · newest sample ${age < 99 ? age.toFixed(1) : "≫99"} s ago (Zero clock)` : "") +
+    (frozen ? " · <b>paused</b>" : "") +
+    (err ? ` <span class="err">· ${err}</span>` : "");
+}
+
+// ---- readouts ----
+const deg = r => r * 180 / Math.PI;
+const mean = arr => arr.reduce((s, v) => s + v, 0) / arr.length;
+function drawTiles(rows) {
+  if (!rows.length) return;
+  const tEnd = rows[rows.length - 1][1];
+  const last = rows.filter(r => r[1] >= tEnd - 1);
+  const a = [2, 3, 4].map(c => mean(last.map(r => r[c])));
+  const m = [8, 9, 10].map(c => mean(last.map(r => r[c])));
+  const am = Math.hypot(...a);
+  $("t_elev").innerHTML = `${deg(Math.atan2(a[0], Math.hypot(a[1], a[2]))).toFixed(2)}<small>°</small>`;
+  $("t_roll").innerHTML = `${deg(Math.atan2(a[1], a[2])).toFixed(2)}<small>°</small>`;
+  $("t_amag").innerHTML = `${am.toFixed(3)}<small> g</small>`;
+  // Tilt-compensated heading of +x: E = m × a (east), N = a × E (north).
+  const cross = (u, v) => [u[1]*v[2]-u[2]*v[1], u[2]*v[0]-u[0]*v[2], u[0]*v[1]-u[1]*v[0]];
+  const E = cross(m, a), N = cross(a, E);
+  let h = deg(Math.atan2(E[0] / Math.hypot(...E), N[0] / Math.hypot(...N)));
+  if (h < 0) h += 360;
+  $("t_head").innerHTML = Number.isFinite(h) ? `${h.toFixed(1)}<small>°</small>` : "–";
+  const span = rows.length > 1 ? rows[rows.length - 1][1] - rows[Math.max(0, rows.length - 41)][1] : 0;
+  const n = Math.min(rows.length, 41) - 1;
+  $("t_rate").innerHTML = span > 0 ? `${(n / span).toFixed(1)}<small> Hz</small>` : "–";
+}
+
+// ---- charts ----
+function niceTicks(lo, hi, n) {
+  const raw = (hi - lo) / n, mag = 10 ** Math.floor(Math.log10(raw)), f = raw / mag;
+  const step = (f < 1.5 ? 1 : f < 3 ? 2 : f < 7 ? 5 : 10) * mag;
+  const ticks = [];
+  for (let v = Math.ceil(lo / step) * step; v <= hi + step * 1e-9; v += step) ticks.push(v);
+  return {ticks, dp: Math.max(0, -Math.floor(Math.log10(step) + 1e-9))};
+}
+const PAD = {l: 56, r: 26, t: 8, b: 20};
+function windowRows() {
+  const rows = view(), win = Number($("win").value);
+  if (!rows.length) return {rows: [], tEnd: 0, win};
+  const tEnd = rows[rows.length - 1][1];
+  let k = 0; while (k < rows.length && rows[k][1] < tEnd - win) k++;
+  return {rows: rows.slice(k), tEnd, win};
+}
+function drawChart(ch, rows, tEnd, win) {
+  const cv = $(ch.id), dpr = window.devicePixelRatio || 1;
+  const W = cv.clientWidth, H = cv.clientHeight;
+  if (cv.width !== W * dpr || cv.height !== H * dpr) { cv.width = W * dpr; cv.height = H * dpr; }
+  const g = cv.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, W, H);
+  const pw = W - PAD.l - PAD.r, ph = H - PAD.t - PAD.b;
+  let lo = Infinity, hi = -Infinity;
+  for (const r of rows) for (let i = 0; i < 3; i++) { const v = r[ch.col + i]; if (v < lo) lo = v; if (v > hi) hi = v; }
+  if (!rows.length) { lo = -1; hi = 1; }
+  if (hi - lo < ch.minSpan) { const c = (hi + lo) / 2; lo = c - ch.minSpan / 2; hi = c + ch.minSpan / 2; }
+  const padY = (hi - lo) * 0.08; lo -= padY; hi += padY;
+  const X = t => PAD.l + pw * (1 - (tEnd - t) / win);
+  const Y = v => PAD.t + ph * (hi - v) / (hi - lo);
+  ch.geom = {X, Y, tEnd, win, pw, W};
+  // Grid and ticks (recessive).
+  g.font = "11px system-ui, sans-serif"; g.fillStyle = css("--dim"); g.strokeStyle = css("--grid"); g.lineWidth = 1;
+  const yt = niceTicks(lo, hi, 4);
+  g.textAlign = "right"; g.textBaseline = "middle";
+  for (const v of yt.ticks) {
+    const y = Math.round(Y(v)) + 0.5;
+    g.beginPath(); g.moveTo(PAD.l, y); g.lineTo(PAD.l + pw, y); g.stroke();
+    g.fillText(v.toFixed(Math.min(yt.dp, 6)), PAD.l - 6, y);
+  }
+  const xt = niceTicks(0, win, 6);
+  g.textAlign = "center"; g.textBaseline = "top";
+  for (const s of xt.ticks) {
+    const x = Math.round(X(tEnd - s)) + 0.5;
+    g.fillText(s === 0 ? "now" : `−${s}s`, x, PAD.t + ph + 5);
+  }
+  g.strokeStyle = css("--line");
+  g.beginPath(); g.moveTo(PAD.l, PAD.t + ph + 0.5); g.lineTo(PAD.l + pw, PAD.t + ph + 0.5); g.stroke();
+  // Series: 2px lines, x solid / y dashed / z dotted.
+  const c = colors(), ends = [];
+  g.save(); g.beginPath(); g.rect(PAD.l, PAD.t, pw, ph); g.clip();
+  g.lineWidth = 2; g.lineJoin = "round"; g.lineCap = "round";
+  for (let i = 0; i < 3; i++) {
+    g.strokeStyle = c[i]; g.setLineDash(DASH[i]); g.beginPath();
+    rows.forEach((r, k) => { const x = X(r[1]), y = Y(r[ch.col + i]); k ? g.lineTo(x, y) : g.moveTo(x, y); });
+    g.stroke();
+    if (rows.length) ends.push({i, y: Y(rows[rows.length - 1][ch.col + i])});
+  }
+  g.restore(); g.setLineDash([]);
+  // Direct labels at the line ends, nudged apart.
+  ends.sort((a, b) => a.y - b.y);
+  for (let k = 1; k < ends.length; k++) ends[k].y = Math.max(ends[k].y, ends[k - 1].y + 12);
+  g.textAlign = "left"; g.textBaseline = "middle"; g.fillStyle = css("--fg");
+  for (const e of ends) g.fillText(AXES[e.i], PAD.l + pw + 6, Math.min(Math.max(e.y, PAD.t + 5), PAD.t + ph));
+  // Crosshair + tooltip at the hovered time.
+  const tip = cv.parentElement.querySelector(".tip");
+  if (hoverT == null || !rows.length || hoverT < tEnd - win) { tip.style.display = "none"; return; }
+  const r = nearest(rows, hoverT), x = X(r[1]);
+  g.strokeStyle = css("--dim"); g.lineWidth = 1;
+  g.beginPath(); g.moveTo(Math.round(x) + 0.5, PAD.t); g.lineTo(Math.round(x) + 0.5, PAD.t + ph); g.stroke();
+  for (let i = 0; i < 3; i++) {
+    g.fillStyle = c[i]; g.strokeStyle = css("--panel"); g.lineWidth = 2;
+    g.beginPath(); g.arc(x, Y(r[ch.col + i]), 4, 0, 2 * Math.PI); g.fill(); g.stroke();
+  }
+  tip.innerHTML = `<b>−${(tEnd - r[1]).toFixed(2)} s</b><br>` + AXES.map((a, i) =>
+    `<svg width="14" height="6"><line x1="0" y1="3" x2="14" y2="3" stroke="${c[i]}" stroke-width="2" stroke-dasharray="${DASH[i].join(" ")}"/></svg> ${a} ${r[ch.col + i].toFixed(ch.dp)} ${ch.unit}`).join("<br>");
+  tip.style.display = "block";
+  const left = x + 12 + tip.offsetWidth > W ? x - 12 - tip.offsetWidth : x + 12;
+  tip.style.left = `${left}px`; tip.style.top = `${PAD.t}px`;
+}
+function nearest(rows, t) {
+  let lo = 0, hi = rows.length - 1;
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; rows[mid][1] < t ? lo = mid : hi = mid; }
+  return Math.abs(rows[lo][1] - t) < Math.abs(rows[hi][1] - t) ? rows[lo] : rows[hi];
+}
+for (const ch of CHARTS) {
+  const cv = $(ch.id);
+  cv.addEventListener("mousemove", e => {
+    const gm = ch.geom; if (!gm) return;
+    const x = e.offsetX;
+    hoverT = x < PAD.l || x > PAD.l + gm.pw ? null : gm.tEnd - gm.win * (1 - (x - PAD.l) / gm.pw);
+    drawCharts();
+  });
+  cv.addEventListener("mouseleave", () => { hoverT = null; drawCharts(); });
+}
+
+// ---- table ----
+let lastTable = 0;
+function drawTable(rows, force) {
+  if (!force && performance.now() - lastTable < 1000) return;
+  lastTable = performance.now();
+  const out = [];
+  for (const [name, ch] of [["accel", CHARTS[0]], ["gyro", CHARTS[1]], ["mag", CHARTS[2]]])
+    for (let i = 0; i < 3; i++) {
+      const v = rows.map(r => r[ch.col + i]);
+      if (!v.length) continue;
+      const m = mean(v), sd = Math.sqrt(mean(v.map(x => (x - m) ** 2)));
+      const f = x => x.toFixed(ch.dp + 1);
+      out.push(`<tr><td>${name} ${AXES[i]}</td><td>${f(v[v.length - 1])}</td><td>${f(m)}</td><td>${f(sd)}</td><td>${f(Math.min(...v))}</td><td>${f(Math.max(...v))}</td><td>${ch.unit}</td></tr>`);
+    }
+  $("stats").innerHTML = out.join("") || `<tr><td colspan="7">no samples yet</td></tr>`;
+}
+
+function drawCharts() {
+  const {rows, tEnd, win} = windowRows();
+  for (const ch of CHARTS) drawChart(ch, rows, tEnd, win);
+}
+function drawAll(force) {
+  const {rows} = windowRows();
+  drawCharts(); drawTiles(rows); drawTable(rows, force);
+}
+
+// ---- controls ----
+$("win").addEventListener("change", () => drawAll(true));
+$("pause").addEventListener("click", () => {
+  frozen = frozen ? null : data.slice();
+  $("pause").textContent = frozen ? "Resume" : "Pause";
+  drawAll(true); showStatus("");
+});
+$("csv").addEventListener("click", () => {
+  const {rows} = windowRows();
+  const csv = ["seq,t_unix_s,ax_g,ay_g,az_g,gx_dps,gy_dps,gz_dps,mx_counts,my_counts,mz_counts",
+               ...rows.map(r => r.join(","))].join("\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([csv], {type: "text/csv"}));
+  a.download = `imu_${new Date().toISOString().replace(/[:.]/g, "-")}.csv`;
+  a.click(); URL.revokeObjectURL(a.href);
+});
+$("theme").addEventListener("click", () => {
+  const day = document.body.classList.toggle("day");
+  $("theme").textContent = day ? "night" : "day";
+  drawLegends(); drawAll(true);
+});
+window.addEventListener("resize", () => drawAll(true));
+drawLegends();
+poll();
+</script>
+</body>
+</html>

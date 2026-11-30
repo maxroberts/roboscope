@@ -248,7 +248,7 @@ superseded: the handbox is no longer used. Where things stand:
   - Measured: counts per degree, speed regulation, coast after Stop, and a speed cap of
     12,000 counts/s (Az 3.9, Alt 2.8 °/s).
   - The firmware's safety limits and motor-board auto-recovery are tested.
-- **Host Pi 3B+ in service.** It holds the Uno and runs the camera hub. The camera page
+- **Host Pi 3B+ in service.** It holds the Uno and runs the camera hub. The telescope interface
   steers the mount (arrow keys or buttons) and starts OS upgrades on both Pis.
 - **Camera on the scope** since 2026-11-27, at prime focus on the 102:
   - a 30 fps colour fast view and a raw 10-bit view;
@@ -275,6 +275,8 @@ superseded: the handbox is no longer used. Where things stand:
   3. **IMU on the tube:** a Pololu MinIMU-9 on the camera Zero's I2C, giving absolute
      altitude, a rough magnetic azimuth to seed the first star, and a motion check
      ([hardware_plan_imu.md](hardware_plan_imu.md)). It replaces the planned LSM6DSOX.
+     *Software built 2026-11-30* (reader, `/api/imu`, the hub's `/imu` page, I2C in the
+     Zero's provisioning); being wired to a replacement Zero with header pins.
   4. **First night:** a real star, then alignment on hardware.
 - **Flip mirror ordered** (a 1.25" unit with the camera on the straight-through port).
   This brings Stage 5's eyepiece/camera offset calibration within reach. The focus

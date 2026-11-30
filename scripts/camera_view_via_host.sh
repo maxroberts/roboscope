@@ -1,5 +1,6 @@
 #!/bin/bash
-# Open the camera live view in a browser, from any machine with an SSH key on the host Pi.
+# Open the telescope interface (camera, mount, Pi status) and the IMU page in a browser,
+# from any machine with an SSH key on the host Pi.
 # Needs only ssh (not the repo or uv), so it suits a second computer. It prints the URL
 # and does not open a browser on this machine (often one reached only over remote
 # desktop), so browse to the printed URL from wherever you are.
@@ -10,12 +11,14 @@
 #     this machine 0.0.0.0:47623 -> 3B+ (Wi-Fi) -> hub on 127.0.0.1:47623
 # so nothing touches the Zero's Wi-Fi. It waits until the forward is up, prints
 # http://127.0.0.1:47623/ (and the LAN URL when shared), and keeps the tunnel open until
-# Ctrl-C (or until SSH drops).
+# Ctrl-C (or until SSH drops). Everything the hub serves comes through the same forward,
+# including the tube IMU page at /imu; both URLs are printed.
 #
 # By default the forward listens on all interfaces, so other computers on the LAN can
-# open http://<this machine's IP>:47623/ (printed at start) with no SSH key or script.
-# While it runs, ANYONE on the LAN can view the camera and change its settings: the page
-# has no login. It can't move the mount, and closing the script closes it. The user chose
+# open http://<this machine's IP>:47623/ and .../imu (printed at start) with no SSH key
+# or script. While it runs, ANYONE on the LAN can view the camera and IMU, change camera
+# settings, and steer the mount from the Mount panel (when the hub runs with --mount, as
+# its unit does): the pages have no login. Closing the script closes it. The user chose
 # this default (2026-11-26). `--private` listens on loopback only. macOS may ask once
 # whether to allow incoming connections for ssh. With the repo, `uv run python
 # scripts/camera_view.py` opens a private (loopback) tunnel the same way.
@@ -63,11 +66,13 @@ for _ in $(seq 1 40); do
 done
 nc -z 127.0.0.1 "$LPORT" 2>/dev/null || { echo "tunnel did not come up within 20 s" >&2; exit 1; }
 
-echo "camera view: $URL  (Ctrl-C to close)"
+echo "telescope interface: $URL  tube IMU: ${URL}imu  (Ctrl-C to close)"
 if [ "$BIND" = 0.0.0.0 ]; then
     # This machine's LAN address: the interface of the default route.
     ifc=$(route -n get default 2>/dev/null | awk '/interface:/{print $2}')
     ip=$( (ipconfig getifaddr "$ifc" || hostname -I | cut -d" " -f1) 2>/dev/null)
-    echo "SHARED on the LAN: http://${ip:-THIS-MACHINE-IP}:$LPORT/  (no login; anyone on the LAN can change camera settings)"
+    lan="http://${ip:-THIS-MACHINE-IP}:$LPORT/"
+    echo "SHARED on the LAN: $lan  tube IMU: ${lan}imu"
+    echo "  (no login; anyone on the LAN can change camera settings and steer the mount)"
 fi
 wait "$SSH_PID"

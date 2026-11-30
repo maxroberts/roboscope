@@ -1,4 +1,4 @@
-"""The hub's mount service: hold-to-move steering for the camera page, and gotos.
+"""The hub's mount service: hold-to-move steering for the telescope interface, and gotos.
 
 Details:
     `MountJog` owns a `MotorController` (the Uno on the host Pi) for the camera hub

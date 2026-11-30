@@ -20,7 +20,7 @@
 #      - etc/update-motd.d/95-roboscope-upgrade-age + usr/local/lib/roboscope/
 #        upgrade-age.py: "N days since the last OS upgrade" at each SSH login.
 #      - usr/local/sbin/roboscope-os-upgrade (mode 755): the OS upgrade itself, run by
-#        the camera page's button and scripts/upgrade_pis.sh. Plus
+#        the telescope interface's button and scripts/upgrade_pis.sh. Plus
 #        /etc/sudoers.d/roboscope-os-upgrade (written here, not in rootfs, for the
 #        login user; checked with visudo first): that user may run this one command
 #        as root without a password.
@@ -79,7 +79,7 @@ echo "== config files"
     echo "  /${f#./}"
 done
 # The login user may run roboscope-os-upgrade (and only that) as root without a
-# password: the camera page's upgrade button and upgrade_pis.sh use it. Checked with
+# password: the telescope interface's upgrade button and upgrade_pis.sh use it. Checked with
 # visudo before it goes live, since a broken sudoers file would lock out sudo.
 rule="$PI_USER ALL=(root) NOPASSWD: /usr/local/sbin/roboscope-os-upgrade"
 printf '# Deployed by roboscope provision.sh; edit it there.\n%s\n' "$rule" > /etc/sudoers.d/.roboscope-os-upgrade.new

@@ -99,7 +99,7 @@ def test_browser_endpoints(cam):
     base = client.base_url
     client.locate()
     page = urllib.request.urlopen(base + "/").read()
-    assert b"roboscope camera" in page
+    assert b"roboscope telescope interface" in page
     snap = urllib.request.urlopen(base + "/snapshot.jpg").read()
     assert snap[:2] == b"\xff\xd8"                # JPEG magic
     with urllib.request.urlopen(base + "/stream", timeout=10) as r:

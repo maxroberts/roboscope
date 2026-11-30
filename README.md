@@ -13,7 +13,7 @@ the mount's backlash, slip and alignment errors.
   - Camera: it is on the telescope at prime focus. The Zero captures; the host Pi (3B+)
     serves a 30 fps colour live view, raw frames and star centroids, with colour
     shading corrected through the scope.
-  - Camera page: it steers the mount and starts OS upgrades.
+  - Telescope interface: it steers the mount and starts OS upgrades.
   - Hub gotos (the mount adapter): backlash-consistent final approach; 2° moves in
     5–7 s, ending within 0.0075° by the encoders; cancelled by Stop; ±10° window
     (2026-11-30).
@@ -66,12 +66,15 @@ with Mount.connect("/dev/tty.usbserial-XXXX") as m:
     print(m.info(), m.radec(), m.altaz())
 ```
 
-Camera live view and settings in the browser, through an SSH tunnel to the camera hub
+The telescope interface (camera live view and settings, mount steering and gotos, Pi
+status and OS upgrades) in the browser, through an SSH tunnel to the camera hub
 on the host Pi (3B+), which gets frames from the camera Zero over USB. Its Mount panel
-steers the telescope: hold ▲▼◀▶ (or the arrow keys) to move, release to stop:
+steers the telescope: hold ▲▼◀▶ (or the arrow keys) to move, release to stop. The
+tube IMU's live plots are at `/imu` on the same address (e.g.
+http://127.0.0.1:47623/imu):
 ```sh
 uv run python scripts/camera_view.py            # http://127.0.0.1:47623/
-uv run python scripts/camera_view.py --synthetic  # simulated camera and mount, no Pi needed
+uv run python scripts/camera_view.py --synthetic  # simulated camera, mount and IMU, no Pi needed
 scripts/camera_view_via_host.sh                  # same tunnel with plain ssh, shared on the LAN
 scripts/deploy_camera_pi.sh <Zero IP>            # push Zero config + camera server
 scripts/deploy_host_pi.sh --code-only <3B+ IP>   # push code to the 3B+, restart the hub
@@ -86,8 +89,8 @@ the repo or in any file. It is needed in two ways:
   stdin when not run from one, and passes it to `sudo -S` over SSH.
 - **OS upgrades need no password.** Provisioning installs `/usr/local/sbin/roboscope-os-upgrade`
   and a sudoers rule (`/etc/sudoers.d/roboscope-os-upgrade`) that lets the login user run
-  that one command as root without a password. The camera page's Upgrade OS button and
-  `upgrade_pis.sh` both use it. Anyone who can open the camera page can therefore start
+  that one command as root without a password. The telescope interface's Upgrade OS button and
+  `upgrade_pis.sh` both use it. Anyone who can open the telescope interface can therefore start
   an upgrade, but run nothing else as root.
 
 To let scripts (and Claude Code) run provisioning without typing the password each time,
@@ -111,7 +114,7 @@ with connect() as cam:                     # the hub: direct on the 3B+, else SS
     print(cam.mount()["degrees"])          # mount degrees from the controller's zero
     cam.mount_goto(1.0, 0.5)               # moves the mount (needs --mount on the hub)
 ```
-`mount_goto` moves the telescope. Gotos stay within ±10° of where the camera page last
+`mount_goto` moves the telescope. Gotos stay within ±10° of where the telescope interface last
 steered, and the page's Stop cancels them.
 
 ## Codebase architecture
@@ -133,7 +136,7 @@ steered, and the page's Stop cancels them.
     - encoder-feedback `move_by`;
     - `SimulatedController` for tests.
   - `jog.py`: `MountJog`, the hub's mount service (`--mount /dev/ttyACM0`):
-    hold-to-move steering for the camera page, and scripted gotos. The page sends jog heartbeats while a button is held; an
+    hold-to-move steering for the telescope interface, and scripted gotos. The page sends jog heartbeats while a button is held; an
     axis without one for 0.6 s is stopped. Speed in °/s (default 1, capped at the
     firmware's 12000 counts/s: Az 3.89, Alt 2.84 °/s; raised from 1300 to 6500 on
     2026-11-26 and to 12000 on 2026-11-27, see `documentation/mount_speed_limits.md`).
@@ -203,6 +206,11 @@ steered, and the page's Stop cancels them.
       on the page). **Raw view** (and on demand for
       locate): raw 10-bit Bayer, 2×2-summed linear frames on `/api/raw`. Its systemd unit filters traffic, so only the Zero itself and the
       3B+ over USB can connect.
+    - **Tube IMU** (`imu.py`; Pololu MinIMU-9 v3 on the Zero's I2C): the Zero samples
+      it at 20 Hz and serves `/api/imu`; the hub forwards it; the page `/imu`
+      (`static/imu.html`, linked from the telescope interface) plots accelerometer, gyro and
+      magnetometer, with elevation, roll, a rough heading and per-axis noise. Board
+      frame, uncalibrated ([documentation/hardware_plan_imu.md](documentation/hardware_plan_imu.md)).
     - **On the host Pi** (`--source remote`, the *hub*): gets frames from the Zero
       over USB (`RemoteSource`): in the fast view it passes the Zero's JPEG stream
       through; in the raw view it fetches at the preview's size and rate
@@ -216,7 +224,8 @@ steered, and the page's Stop cancels them.
     `AlignmentSession`'s star finder (`connect()`: direct on the 3B+, SSH tunnel to
     `roboscope.local` elsewhere), and `scripts/camera_view.py` /
     `camera_view_via_host.sh` for the browser. The latter shares its tunnel on the LAN
-    by default (no login; `--private` turns that off). No viewer depends on the Zero's
+    by default, telescope interface and `/imu` alike (no login, so anyone on the LAN can also
+    steer the mount; `--private` turns that off). No viewer depends on the Zero's
     slow Wi-Fi.
   - The same files deploy to the Pi as package `roboscope_camera`, so they use relative
     imports and need only numpy and the stdlib.
@@ -265,9 +274,9 @@ steered, and the page's Stop cancels them.
 - `hardware/camera_pi/`: the focuser camera's Pi Zero W (`roboscopeCam.local`, Pi OS
   Lite Trixie, OV5647). This folder is the source of truth for its setup: `rootfs/`
   config files plus `provision.sh`, pushed and applied by `scripts/deploy_camera_pi.sh`
-  (key-only SSH, no automatic upgrades (the camera page's Upgrade OS button or `scripts/upgrade_pis.sh`
+  (key-only SSH, no automatic upgrades (the telescope interface's Upgrade OS button or `scripts/upgrade_pis.sh`
   upgrades both Pis, through a passwordless sudo rule for that one command
-  (`rootfs/usr/local/sbin/roboscope-os-upgrade`); logins and the camera page say how long ago), Bluetooth off, a USB gadget link to the host (opened as
+  (`rootfs/usr/local/sbin/roboscope-os-upgrade`); logins and the telescope interface say how long ago), Bluetooth off, a USB gadget link to the host (opened as
   soon as the gadget loads, which fixed a one-way link after cold power-ups, plus a watchdog),
   boot-time trims that took boot from ~3 min to ~1¼ min, and the camera server and its
   systemd unit, which runs `roboscope.camera` copied to /opt/roboscope). Its README covers
@@ -306,7 +315,8 @@ steered, and the page's Stop cancels them.
     plans and shopping lists.
   - `hardware_plan_imu.md`: plan for the Pololu MinIMU-9 on the tube, wired to the
     camera Zero's I2C: absolute altitude, a rough magnetic azimuth and a motion check.
-    Not built yet.
+    The software and the `/imu` page are built; the board hasn't been read on hardware
+    yet.
   - Meade protocol PDFs and the cable wiring diagram.
 
 Key external interfaces:

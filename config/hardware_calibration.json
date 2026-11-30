@@ -17,7 +17,7 @@
       "az": {"value": 755.0, "sigma": 50.0, "date": "2026-11-27", "method": "run-on from the last POS before STOP until still, at 6500 counts/s, both directions (719, 792)", "note": "At 12000 counts/s (step-up test): ~1780. Scales with speed: ~50-100 at 1300, ~150-280 at 3085, ~460-490 at 4742 counts/s. Includes up to one POS round trip of travel before STOP lands. Motion ends <= 0.25 s after STOP (scripts/mc_speed_test.py)."},
       "alt": {"value": 715.0, "sigma": 150.0, "date": "2026-11-27", "method": "as az, at 6500 counts/s (865 up, 564 down)", "note": "At 12000 counts/s (step-up test): ~1550. ~60-90 at 1300, ~150 at 3085, ~350-610 at 4742 counts/s. Asymmetric up/down, probably tube balance. Motion ends <= 0.25 s after STOP."}
     },
-    "test_motion_limit_deg": {"value": 10.0, "sigma": null, "date": "2026-11-27", "method": "user rule: tube and camera mounted, cables attached", "note": "Scripted test motions stay within this of their start on both axes, enforced with firmware soft limits. Replaces the 2026-11-24 +-45 deg azimuth rule. Steering from the camera page is exempt (user's choice)."}
+    "test_motion_limit_deg": {"value": 10.0, "sigma": null, "date": "2026-11-27", "method": "user rule: tube and camera mounted, cables attached", "note": "Scripted test motions stay within this of their start on both axes, enforced with firmware soft limits. Replaces the 2026-11-24 +-45 deg azimuth rule. Steering from the telescope interface is exempt (user's choice)."}
   },
   "pointing": {
     "CA": {"value": null, "sigma": null, "date": "", "method": "", "note": "Collimation. Fit from a >=6-star session, then store here."},

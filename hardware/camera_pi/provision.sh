@@ -16,7 +16,7 @@
 #      - etc/update-motd.d/95-roboscope-upgrade-age + usr/local/lib/roboscope/
 #        upgrade-age.py: "N days since the last OS upgrade" at each SSH login.
 #      - usr/local/sbin/roboscope-os-upgrade (mode 755): the OS upgrade itself, run by
-#        the camera page's button (through the hub) and scripts/upgrade_pis.sh. Plus
+#        the telescope interface's button (through the hub) and scripts/upgrade_pis.sh. Plus
 #        /etc/sudoers.d/roboscope-os-upgrade (written here, not in rootfs, for the
 #        login user; checked with visudo first): that user may run this one command
 #        as root without a password.
@@ -55,6 +55,10 @@
 #      mode enables IP forwarding + NAT), adds dtoverlay=dwc2,dr_mode=peripheral, and
 #      enables roboscope-usb-dhcp.service and roboscope-usb-watchdog.service. The link
 #      comes up from the next boot.
+#   5b. I2C for the tube IMU (documentation/hardware_plan_imu.md): dtparam=i2c_arm=on
+#      (from the next boot), i2c-dev loaded now and at boot
+#      (/etc/modules-load.d/roboscope-i2c.conf), i2c-tools for `i2cdetect -y 1`, and
+#      the login user in group i2c. The camera server samples the IMU (imu.py).
 #   6. Moves the Wi-Fi connection out of netplan into a NetworkManager keyfile (see the
 #      comment at that step: it cost ~55 s of every boot).
 #   7. Turns on systemd "linger" for the login user ($SUDO_USER, normally max), so their
@@ -77,7 +81,7 @@ echo "== packages"
 # Wait up to 15 min for the dpkg lock: maintenance (e.g. unattended-upgrade) may be
 # running, often just after boot while the camera is idle.
 apt-get -o DPkg::Lock::Timeout=900 install -y -q --no-install-recommends unattended-upgrades \
-    python3-picamera2 python3-numpy python3-simplejpeg >/dev/null
+    python3-picamera2 python3-numpy python3-simplejpeg i2c-tools >/dev/null
 
 echo "== USB gadget: stock setup off"
 # rpi-usb-gadget (preinstalled on Trixie) is replaced by our files. Its `off` removes its
@@ -101,7 +105,7 @@ echo "== config files"
     echo "  /${f#./}"
 done
 # The login user may run roboscope-os-upgrade (and only that) as root without a
-# password: the camera page's upgrade button and upgrade_pis.sh use it. Checked with
+# password: the telescope interface's upgrade button and upgrade_pis.sh use it. Checked with
 # visudo before it goes live, since a broken sudoers file would lock out sudo.
 rule="${SUDO_USER:-max} ALL=(root) NOPASSWD: /usr/local/sbin/roboscope-os-upgrade"
 printf '# Deployed by roboscope provision.sh; edit it there.\n%s\n' "$rule" > /etc/sudoers.d/.roboscope-os-upgrade.new
@@ -156,6 +160,16 @@ if ! grep -q '^dtoverlay=dwc2,dr_mode=peripheral' "$CFG"; then
 fi
 systemctl enable roboscope-usb-dhcp.service >/dev/null 2>&1
 systemctl restart roboscope-usb-dhcp.service
+
+echo "== I2C for the tube IMU"
+if ! grep -q '^dtparam=i2c_arm=on' "$CFG"; then
+    printf '\n# roboscope: I2C for the tube IMU (deployed by provision.sh)\n[all]\ndtparam=i2c_arm=on\n' >> "$CFG"
+    reboot_needed=1
+fi
+echo i2c-dev > /etc/modules-load.d/roboscope-i2c.conf
+modprobe i2c-dev || true
+groupadd -f i2c
+usermod -aG i2c "${SUDO_USER:-max}"
 systemctl enable roboscope-usb-watchdog.service >/dev/null 2>&1
 systemctl restart roboscope-usb-watchdog.service
 nmcli connection reload

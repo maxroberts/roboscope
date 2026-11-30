@@ -4,7 +4,7 @@ Summary:
     Deployed from the roboscope repo (hardware/{camera_pi,host_pi}/rootfs, identical
     copies); edit it there, not on the Pi. Automatic upgrades are off on both Pis
     (etc/apt/apt.conf.d/20auto-upgrades), so upgrades happen only when the user starts
-    one (the camera page's "Upgrade OS" button or scripts/upgrade_pis.sh, both running
+    one (the telescope interface's "Upgrade OS" button or scripts/upgrade_pis.sh, both running
     /usr/local/sbin/roboscope-os-upgrade), and this reminds them to.
 
 Details:
@@ -13,7 +13,7 @@ Details:
     successful upgrade. Prints one line: "N days since the last OS upgrade", prefixed
     with "WARNING:" when that is more than WARN_DAYS or no upgrade has been recorded.
     Run by /etc/update-motd.d/95-roboscope-upgrade-age, so it shows at every SSH login.
-    The camera page shows the same reminder (roboscope.camera.server.os_upgrade_days,
+    The telescope interface shows the same reminder (roboscope.camera.server.os_upgrade_days,
     the same STAMP path and WARN_DAYS). Python 3 stdlib only. Always exits 0, so it
     can't break a login.
 """
@@ -27,7 +27,7 @@ WARN_DAYS = 30
 try:
     days = (time.time() - os.path.getmtime(STAMP)) / 86400
 except OSError:
-    print("WARNING: no OS upgrade recorded on this Pi; use the camera page's Upgrade OS button or scripts/upgrade_pis.sh")
+    print("WARNING: no OS upgrade recorded on this Pi; use the telescope interface's Upgrade OS button or scripts/upgrade_pis.sh")
 else:
     line = f"{days:.0f} days since the last OS upgrade (Upgrade OS button or scripts/upgrade_pis.sh)"
     print(("WARNING: " + line) if days > WARN_DAYS else line)

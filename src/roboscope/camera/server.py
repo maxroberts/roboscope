@@ -24,6 +24,11 @@ Details:
     object runs scripted gotos (/api/mount/goto, used by align.HubMount): backlash-
     consistent, inside a travel window around where the page last steered, and
     cancelled by any manual command.
+    The tube IMU (`--imu auto`, the default; `make_imu`): on the Zero an
+    `imu.ImuSampler` reads the MinIMU-9 on I2C bus 1 at 20 Hz (retrying, with the
+    reason shown, while it's missing); the hub forwards to the Zero (`imu.RemoteImu`);
+    `--source synthetic` simulates one. Served on /api/imu and plotted by the /imu page
+    (static/imu.html).
     At startup with `--source remote`, `main()` waits for the Zero to answer
     (`wait_for_upstream`) before it opens the mount, because opening the port resets the
     Uno and a crash-looping hub reset it repeatedly while the motor boards booted.
@@ -71,6 +76,10 @@ Details:
                                  the server from idle mode)
       GET  /api/settings         current CameraSettings
       POST /api/settings         JSON object of changes → new settings (400 if invalid)
+      GET  /imu                  the IMU page (static/imu.html): live plots of /api/imu
+      GET  /api/imu              tube IMU samples (only with an IMU; else 404). Query:
+                                 after=<seq> (newer samples only; default the last
+                                 10 s), max=<n>, passive=1. See imu.py for the JSON.
       GET  /api/mount            mount status (only with --mount; else 404)
       POST /api/mount/jog        {"axis": "az"|"alt", "direction": ±1, "speed": deg/s}:
                                  move for MountJog.HOLD_S more; repeat while held
@@ -231,8 +240,12 @@ class CameraServer:
     """Capture loop + HTTP server around one frame source (see module notes)."""
 
     def __init__(self, source, host: str = "127.0.0.1", port: int = PORT,
-                 settings: CameraSettings | None = None, quality: int = 70, mount=None):
+                 settings: CameraSettings | None = None, quality: int = 70, mount=None,
+                 imu=None):
         self.source = source
+        # Optional tube IMU (imu.ImuSampler on the Zero, imu.RemoteImu on the hub):
+        # serves /api/imu for the /imu page. None by default.
+        self.imu = imu
         # Optional mount steering (roboscope.mount.jog.MountJog on the hub): serves
         # /api/mount*. None on the Zero and by default.
         self.mount = mount
@@ -317,6 +330,8 @@ class CameraServer:
         self.source.close()
         if self.mount is not None:
             self.mount.close()
+        if self.imu is not None:
+            self.imu.close()
 
     # -- settings and frames ------------------------------------------------------
 
@@ -457,7 +472,7 @@ class CameraServer:
                 frame["jpeg_bytes"] = len(f.jpeg)
         return {"info": self.info, "settings": self.settings.to_dict(),
                 "fps": round(self.fps, 2), "idle": self.idle, "frame": frame, "last_error": self.last_error,
-                "mount": self.mount is not None,
+                "mount": self.mount is not None, "imu": self.imu is not None,
                 "temperature_c": _cpu_temp(), "last_fix": self.last_fix,
                 # this machine's (and on the hub, the Zero's) days since the last OS
                 # upgrade; the page warns past os_upgrade_warn_days
@@ -650,6 +665,12 @@ def _make_handler(srv: CameraServer):
                 if url.path in ("/", "/index.html"):
                     self._send(200, (STATIC / "index.html").read_bytes(),
                                "text/html; charset=utf-8")
+                elif url.path in ("/imu", "/imu.html"):
+                    self._send(200, (STATIC / "imu.html").read_bytes(),
+                               "text/html; charset=utf-8")
+                elif url.path == "/api/imu" and srv.imu is not None:
+                    self._json(srv.imu.snapshot(int(q["after"]) if "after" in q else None,
+                                                int(q.get("max", 2400))))
                 elif url.path == "/api/status":
                     self._json(srv.status())
                 elif url.path == "/api/settings":
@@ -835,6 +856,22 @@ def make_mount(device: str):
                     limit_deg=limit)
 
 
+def make_imu(source: str, remote_url: str):
+    """The IMU for this server's role: the real MinIMU-9 on the Zero (`pi`), the
+    upstream's forwarded (`remote`, the hub), or a simulated one (`synthetic`).
+
+    On the Zero the sampler keeps retrying if the IMU is missing, so the page shows the
+    reason (I2C off, not wired) and wiring it later needs no restart.
+    """
+    from .imu import ImuSampler, MinImu9V3, RemoteImu, SyntheticImu
+
+    if source == "remote":
+        return RemoteImu(remote_url)
+    if source == "pi":
+        return ImuSampler(MinImu9V3)
+    return ImuSampler(SyntheticImu)
+
+
 def wait_for_upstream(source, retry_s: float = 3.0) -> None:
     """Block until a RemoteSource's upstream (the Zero) answers `/api/status`.
 
@@ -869,6 +906,10 @@ def main(argv=None) -> None:
     p.add_argument("--mount", metavar="DEVICE",
                    help="also steer the mount from the page: the Uno's serial port "
                         "(hub only, e.g. /dev/ttyACM0), or 'sim' for a simulated mount")
+    p.add_argument("--imu", choices=("auto", "off"), default="auto",
+                   help="tube IMU: 'auto' samples the MinIMU-9 on I2C bus 1 (--source "
+                        "pi), forwards the upstream's (remote) or simulates one "
+                        "(synthetic); 'off' for none")
     p.add_argument("-v", "--verbose", action="store_true")
     a = p.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if a.verbose else logging.INFO,
@@ -887,7 +928,8 @@ def main(argv=None) -> None:
     # Uno, and before this ordering the hub crash-looped while the Zero booted, resetting
     # the Uno ~8 times as the motor boards came up (hardware_findings.md, 2026-11-27).
     mount = make_mount(a.mount) if a.mount else None
-    srv = CameraServer(source, a.host, a.port, quality=a.quality, mount=mount).start()
+    srv = CameraServer(source, a.host, a.port, quality=a.quality, mount=mount,
+                       imu=make_imu(a.source, a.remote_url) if a.imu == "auto" else None).start()
     try:
         while True:
             time.sleep(3600)

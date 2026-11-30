@@ -20,6 +20,8 @@ After=network.target
 [Service]
 User=max
 Group=video
+# /dev/i2c-1 for the tube IMU (camera/imu.py); provision.sh enables I2C.
+SupplementaryGroups=i2c
 WorkingDirectory=/opt/roboscope
 ExecStart=/usr/bin/python3 -m roboscope_camera.server --source pi --host 0.0.0.0 --port 47623
 IPAddressDeny=any

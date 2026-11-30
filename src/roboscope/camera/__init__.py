@@ -28,6 +28,11 @@ Details:
         top) and the lens-shading choice.
         With `--mount /dev/ttyACM0` the UI also steers the mount
         (`roboscope.mount.jog`, imported only then, so the Zero never needs it).
+      - **Tube IMU** (Pololu MinIMU-9 v3 on the Zero's I2C; `imu.py`): the Zero's
+        server samples it at 20 Hz into a 120 s buffer and serves `/api/imu`; the hub
+        forwards it; the page `/imu` (`static/imu.html`) plots accelerometer, gyro and
+        magnetometer with elevation, roll and a rough heading. Board frame,
+        uncalibrated.
     Clients:
       - `client.py`: `connect()` returns a `CameraClient` for the hub, directly on the
         3B+ and through an SSH tunnel to `roboscope.local` elsewhere.
@@ -44,7 +49,8 @@ Details:
         Bayer, manual exposure; Zero only), `SyntheticSource` (simulated star, for tests
         and running the UI anywhere) and `RemoteSource` (frames from another server).
       - `server`: capture thread + HTTP API + MJPEG preview.
-      - `client`: `CameraClient`, `SshTunnel`, `connect`.
+      - `imu`: the IMU reader (stdlib I2C), `ImuSampler`, `SyntheticImu`, `RemoteImu`.
+      - `client`: `CameraClient` (camera, mount and IMU calls), `SshTunnel`, `connect`.
 
     Deployment:
       - `scripts/deploy_camera_pi.sh` copies this directory to the Zero as

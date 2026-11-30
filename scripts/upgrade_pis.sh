@@ -3,14 +3,14 @@
 #
 # Automatic upgrades are off on both Pis (hardware/*/rootfs/etc/apt/apt.conf.d/
 # 20auto-upgrades, since 2026-11-29): they ran right after power-up, while the user was
-# working. This script and the camera page's "Upgrade OS" button replace them. Both run
+# working. This script and the telescope interface's "Upgrade OS" button replace them. Both run
 # /usr/local/sbin/roboscope-os-upgrade (hardware/*/rootfs) on each Pi through sudo -n:
 # the provisioning gives the login user a passwordless sudoers rule for that one
 # command, so no password is asked. Here it runs in the foreground (`run`), printing the
 # output: apt-get update, then unattended-upgrade (Debian, Debian-Security and the
 # Raspberry Pi origins, per 52roboscope-unattended-upgrades; no automatic reboot). On
 # success it touches /var/lib/roboscope/last-os-upgrade, which drives the "N days since
-# the last OS upgrade" reminder at SSH login (upgrade-age.py) and on the camera page.
+# the last OS upgrade" reminder at SSH login (upgrade-age.py) and on the telescope interface.
 # A Pi provisioned before the rule existed (2026-11-29) fails with "a password is
 # required": re-run its deploy script first.
 #
