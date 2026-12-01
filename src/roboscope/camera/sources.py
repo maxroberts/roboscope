@@ -58,6 +58,12 @@ Details:
       after a frame of latency, like real hardware. In the fast view it JPEG-encodes the
       same image (grayscale, simple stretch) instead of returning it. Used by the tests and for running
       the server and UI on the host (`--source synthetic`).
+    - `NoCameraSource`: stands in when the Pi camera can't be opened (none connected,
+      ribbon loose). It delivers no frames: `capture()` waits CAMERA_RETRY_S, then
+      raises `CameraUnavailable` with the reason, which the server reports as its
+      `last_error`. So the server keeps serving everything that doesn't need frames
+      (the IMU, status, OS upgrades). It does not retry opening the camera; restart
+      the service once one is connected.
     - `RemoteSource`: frames from *another* camera server, fetched from its `/api/raw`
       endpoint. The host Pi (3B+) runs a server with this source (`--source remote`)
       against the camera Zero's server over the USB link. The 3B+ then renders the
@@ -87,6 +93,7 @@ VIEWS = ("fast", "raw")
 LENS_SHADING = ("measured", "flat", "stock")
 MEASURED_SHADING = Path(__file__).with_name("lens_shading_ng102.json")
 FAST_SIZE = (640, 480)          # fast-view JPEG size (4:3, the whole sensor field)
+CAMERA_RETRY_S = 5.0            # NoCameraSource: seconds between its capture failures
 RAW_HOLD_S = 1.5                # fast view: stay in the raw setup this long after a request
                                 # (the fast stream pauses meanwhile, so keep it short)
 # Preview sizes and their reduction of the analysis grid per axis (max-pooled, so stars
@@ -388,6 +395,51 @@ def _scale_awb_curve(tuning: dict, r_scale: float, b_scale: float) -> None:
             for i in range(0, len(c), 3):
                 c[i + 1] = round(c[i + 1] * r_scale, 5)
                 c[i + 2] = round(c[i + 2] * b_scale, 5)
+
+
+class CameraUnavailable(RuntimeError):
+    """No camera to capture from (raised by `NoCameraSource.capture`)."""
+
+
+class NoCameraSource:
+    """Placeholder source for a server with no working camera (see module notes).
+
+    `server.main()` uses it when `PicameraSource()` fails, so a Zero without a camera
+    still serves the tube IMU. `info()` reports the OV5647's geometry (the page and
+    clients expect a sensor size) plus `error`, the reason the camera failed to open.
+
+    Args:
+        reason: why the camera couldn't be opened, shown in errors and `info()`.
+    """
+
+    SENSOR = (2592, 1944)                 # the OV5647's, as PicameraSource reports
+
+    def __init__(self, reason: str):
+        self.reason = reason
+        self.want_raw = False
+        self._t0 = time.monotonic_ns()
+
+    def now_ns(self) -> int:
+        return time.monotonic_ns() - self._t0
+
+    def info(self) -> dict:
+        return {"model": "none", "error": self.reason, "sensor_size": list(self.SENSOR),
+                "exposure_ms_range": list(PicameraSource.EXPOSURE_MS_RANGE),
+                "gain_range": list(PicameraSource.GAIN_RANGE)}
+
+    def configure(self, settings: CameraSettings) -> None:
+        pass                              # nothing to apply
+
+    def set_idle(self, idle: bool) -> None:
+        pass
+
+    def capture(self) -> Frame:
+        """Wait CAMERA_RETRY_S (so the capture loop doesn't spin), then raise."""
+        time.sleep(CAMERA_RETRY_S)
+        raise CameraUnavailable(f"no camera: {self.reason}")
+
+    def close(self) -> None:
+        pass
 
 
 class PicameraSource:

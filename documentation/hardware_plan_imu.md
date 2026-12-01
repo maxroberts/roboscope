@@ -10,10 +10,12 @@ The encoders sit on the motor side, so they can't see backlash or slip
 ([hardware_findings.md](hardware_findings.md)). The IMU and the camera are the two
 sensors that can.
 
-**Status (2026-11-30):** the software is built and tested against a fake I2C bus and a
-simulated IMU (`roboscope.camera.imu`, `/api/imu`, the `/imu` page). I2C enabling is in
-the Zero's provisioning. The board is being wired to a replacement Zero with header pins;
-it hasn't been read on hardware yet.
+**Status (2026-12-01):** step 1 is done. The board is wired to a replacement Zero
+([wiring_imu_zero.md](wiring_imu_zero.md)) and confirmed as a **v3** (0x1d and 0x6b);
+the Zero reads it at 20 Hz and the hub's `/imu` page shows it. First bench readings
+(uncalibrated: |a| = 1.023 g, gyro bias up to 2.6 °/s) are in
+[hardware_findings.md](hardware_findings.md), 2026-12-01. Next: step 2, the
+accelerometer calibration.
 It replaces the Adafruit LSM6DSOX listed in
 [hardware_plan_alignment_camera.md](hardware_plan_alignment_camera.md).
 
@@ -44,8 +46,9 @@ different chips (LSM6DS33 + LIS3MDL), so its driver code would need rewriting [1
   link as the camera.
 
 Wiring (Pi header): VIN to pin 1 (3.3 V), GND to pin 6, SDA to pin 3 (GPIO 2), SCL to
-pin 5 (GPIO 3). Leave SA0 unconnected: it is pulled high on the board, which gives the
-default addresses, and it is not 5 V tolerant [1].
+pin 5 (GPIO 3). Leave VDD and SA0 unconnected: SA0 is pulled high on the board, which
+gives the default addresses, and it is not 5 V tolerant [1]. The diagram, the reasons
+and the board's schematic are in [wiring_imu_zero.md](wiring_imu_zero.md).
 
 **Housing:** the IMU goes in a PLA housing fixed rigidly to the tube, on the same side
 as the Zero.

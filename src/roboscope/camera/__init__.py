@@ -47,7 +47,9 @@ Details:
         for its own locate).
       - `sources`: `CameraSettings`, `Frame`, `PicameraSource` (picamera2, raw 10-bit
         Bayer, manual exposure; Zero only), `SyntheticSource` (simulated star, for tests
-        and running the UI anywhere) and `RemoteSource` (frames from another server).
+        and running the UI anywhere), `RemoteSource` (frames from another server) and
+        `NoCameraSource` (no frames; lets a Zero without a camera still serve the IMU;
+        server streams then end when their client leaves, via a socket check).
       - `server`: capture thread + HTTP API + MJPEG preview.
       - `imu`: the IMU reader (stdlib I2C), `ImuSampler`, `SyntheticImu`, `RemoteImu`.
       - `client`: `CameraClient` (camera, mount and IMU calls), `SshTunnel`, `connect`.

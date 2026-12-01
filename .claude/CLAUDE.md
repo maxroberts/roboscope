@@ -16,13 +16,16 @@ experimental results are in `documentation/hardware_findings.md`.
   `scripts/deploy_camera_pi.sh`. Change config there, never only on the Pi. sudo
   needs the user's password; never write it into a file. Also reachable over a USB
   gadget link (cable in the Zero's "USB" port; Pi 10.12.194.1, host 10.12.194.2);
-  deploy over Wi-Fi by IP, since provisioning can drop the USB link. The link used to come
+  deploy over Wi-Fi by IP (fixed at 192.168.0.223 by provision.sh, whatever the board),
+  since provisioning can drop the USB link. The link used to come
   up one-way after cold power-ups; that's fixed by opening `usb0` the moment `g_ether`
   loads (udev rule 87; hardware_findings.md, 2026-11-26). `roboscope-usb-watchdog` on
   the Zero stays as a safety net.
 - Motor control: Arduino Uno on the HBX port (firmware/mount_controller), USB to the
   host; the handbox is no longer used. Wiring: documentation/wiring_hbx_uno.md.
-- Host computer: Pi 3B+ `max@roboscope.local` (192.168.0.197), Pi OS Lite 64-bit
+- Tube IMU: Pololu MinIMU-9 v3 on the camera Zero's I2C (wiring:
+  documentation/wiring_imu_zero.md).
+- Host computer: Pi 3B+ `max@roboscope.local` (192.168.0.197, fixed by provision.sh), Pi OS Lite 64-bit
   Trixie, SSH keys only. Config in `hardware/host_pi/`, applied (with the code sync) by
   `scripts/deploy_host_pi.sh`. Uno at `/dev/ttyACM0`, camera Zero at 10.12.194.1 over
   USB. Power was marginal: the bench supply was raised from 5.25 V to 5.5 V on 2026-11-27,

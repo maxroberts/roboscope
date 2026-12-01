@@ -60,7 +60,8 @@
 #      (/etc/modules-load.d/roboscope-i2c.conf), i2c-tools for `i2cdetect -y 1`, and
 #      the login user in group i2c. The camera server samples the IMU (imu.py).
 #   6. Moves the Wi-Fi connection out of netplan into a NetworkManager keyfile (see the
-#      comment at that step: it cost ~55 s of every boot).
+#      comment at that step: it cost ~55 s of every boot), then gives Wi-Fi the fixed
+#      address WIFI_ADDRESS (192.168.0.223), whatever the board, from the next boot.
 #   7. Turns on systemd "linger" for the login user ($SUDO_USER, normally max), so their
 #      user manager keeps running between SSH sessions. Without it, the first login
 #      after a gap started user@1000.service from scratch (3.1 s, >4 s CPU on the Zero),
@@ -73,6 +74,9 @@ set -euo pipefail
 cd "$(dirname "$0")"
 [ "$(id -u)" -eq 0 ] || { echo "run as root (sudo)" >&2; exit 1; }
 export DEBIAN_FRONTEND=noninteractive
+# Fixed Wi-Fi address of this Pi (step 6) and the router (gateway and DNS).
+WIFI_ADDRESS=192.168.0.223/24
+WIFI_GATEWAY=192.168.0.1
 
 echo "== packages"
 # Camera stack from apt, not pip/uv: picamera2 binds to the system libcamera, and
@@ -215,6 +219,26 @@ elif [ ${#yamls[@]} -gt 0 ]; then
     echo "  netplan Wi-Fi config found but no generated keyfile; left alone" >&2
 fi
 shopt -u nullglob
+
+echo "== Wi-Fi: fixed address $WIFI_ADDRESS"
+# A fixed LAN address, independent of the board. The router's DHCP reservations follow
+# the Wi-Fi MAC, so a replacement board came up at a new address (2026-12-01). Set on
+# every Wi-Fi profile (gateway and DNS: the router). It takes effect at the next
+# connection, i.e. after the reboot this asks for, so the SSH session running this
+# deploy isn't cut. The address must stay outside other devices' use: keep it reserved
+# (or outside the DHCP pool) on the router.
+wifi_changed=0
+while IFS=: read -r name type; do
+    [ "$type" = 802-11-wireless ] || continue
+    if [ "$(nmcli -g ipv4.method connection show "$name")" != manual ] \
+       || [ "$(nmcli -g ipv4.addresses connection show "$name")" != "$WIFI_ADDRESS" ]; then
+        nmcli connection modify "$name" ipv4.method manual ipv4.addresses "$WIFI_ADDRESS" \
+            ipv4.gateway "$WIFI_GATEWAY" ipv4.dns "$WIFI_GATEWAY"
+        echo "  $name: $WIFI_ADDRESS from the next connection"
+        wifi_changed=1
+    fi
+done < <(nmcli -t -f NAME,TYPE connection show)
+if [ $wifi_changed -eq 1 ]; then reboot_needed=1; fi
 
 echo "== linger"
 loginctl enable-linger "${SUDO_USER:-max}"

@@ -210,7 +210,7 @@ steered, and the page's Stop cancels them.
       it at 20 Hz and serves `/api/imu`; the hub forwards it; the page `/imu`
       (`static/imu.html`, linked from the telescope interface) plots accelerometer, gyro and
       magnetometer, with elevation, roll, a rough heading and per-axis noise. Board
-      frame, uncalibrated ([documentation/hardware_plan_imu.md](documentation/hardware_plan_imu.md)).
+      frame, uncalibrated. A Zero without a camera still serves it (`NoCameraSource`) ([documentation/hardware_plan_imu.md](documentation/hardware_plan_imu.md)).
     - **On the host Pi** (`--source remote`, the *hub*): gets frames from the Zero
       over USB (`RemoteSource`): in the fast view it passes the Zero's JPEG stream
       through; in the raw view it fetches at the preview's size and rate
@@ -310,13 +310,15 @@ steered, and the page's Stop cancels them.
   - `next_session_board_wedge.md`: the motor-board bus-sync ("wedge") investigation.
     Resolved: the boot-time resync was the cause.
   - `wiring_hbx_uno.md`: Uno ↔ HBX motor-bus wiring.
+  - `wiring_imu_zero.md`: MinIMU-9 v3 ↔ camera Zero I2C wiring, with Pololu's board
+    schematic (`minimu-9-v3-schematic-diagram.pdf`).
   - `camera_pi_state.md`: the camera Pi as found before its 2026-11-25 reinstall.
   - `hardware_plan_motor_controller.md`, `hardware_plan_alignment_camera.md`: hardware
     plans and shopping lists.
   - `hardware_plan_imu.md`: plan for the Pololu MinIMU-9 on the tube, wired to the
     camera Zero's I2C: absolute altitude, a rough magnetic azimuth and a motion check.
-    The software and the `/imu` page are built; the board hasn't been read on hardware
-    yet.
+    The software and the `/imu` page are built, and the board has been read on hardware
+    (2026-12-01); calibration is next.
   - Meade protocol PDFs and the cable wiring diagram.
 
 Key external interfaces:

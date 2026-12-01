@@ -29,6 +29,9 @@ Details:
     reason shown, while it's missing); the hub forwards to the Zero (`imu.RemoteImu`);
     `--source synthetic` simulates one. Served on /api/imu and plotted by the /imu page
     (static/imu.html).
+    If the Pi camera fails to open, `main()` serves without it (`NoCameraSource`): no
+    frames, "no camera: ..." as `last_error`, everything else (IMU, status, OS
+    upgrades) as usual. Restart the service after connecting a camera.
     At startup with `--source remote`, `main()` waits for the Zero to answer
     (`wait_for_upstream`) before it opens the mount, because opening the port resets the
     Uno and a crash-looping hub reset it repeatedly while the motor boards booted.
@@ -54,6 +57,10 @@ Details:
         period for a fresh frame.
       - HTTP threads (ThreadingHTTPServer): one per request. MJPEG streams share one
         JPEG per frame (cached by sequence number) and are capped at preview_fps.
+        A stream notices a departed client when a write fails, or, while no frames
+        come (no camera), by polling its socket for EOF every STREAM_POLL_S (5 s; `_client_gone`).
+        Without that poll each hub reconnect stranded a thread, and the Zero ran out
+        of threads after ~6 h without a camera (2026-12-01).
 
     HTTP API (JSON unless noted):
       GET  /                     the browser UI (static/index.html)
@@ -147,6 +154,7 @@ import io
 import json
 import logging
 import os
+import select
 import socket
 import subprocess
 import threading
@@ -158,7 +166,7 @@ from urllib.parse import parse_qs, urlparse
 import numpy as np
 
 from .client import PORT
-from .sources import PREVIEW_SIZES, CameraSettings, Frame
+from .sources import PREVIEW_SIZES, CameraSettings, CameraUnavailable, Frame
 from .starfind import find_star, frame_stats, to_sensor_px
 
 log = logging.getLogger("roboscope.camera.server")
@@ -173,6 +181,7 @@ STATIC = Path(__file__).with_name("static")
 
 
 RAW_REDUCE = (1, 2, 4)              # allowed /api/raw size reductions (per axis)
+STREAM_POLL_S = 5.0                 # /stream: longest wait for a frame before checking the client
 CLIENT_LOG_REPEAT_S = 60.0          # client_log: log the same browser message at most this often
 
 
@@ -315,6 +324,11 @@ class CameraServer:
                         self.source.set_max_fps(cap)
                         log.info("capture rate cap %s", f"{cap:.1f} fps" if cap else "off")
                 frame = self.source.capture()
+            except CameraUnavailable as e:             # NoCameraSource: expected, quiet
+                if self.last_error != str(e):
+                    log.warning("%s", e)
+                self.last_error = str(e)
+                continue
             except Exception as e:                     # keep serving; report in status
                 self.last_error = f"{type(e).__name__}: {e}"
                 log.exception("capture failed")
@@ -627,6 +641,21 @@ def _cpu_temp() -> float | None:
         return None
 
 
+def _client_gone(sock: socket.socket) -> bool:
+    """True if the peer has closed `sock` (or it is broken); never blocks.
+
+    Used by the /stream handler while no frames arrive: it writes nothing then, so a
+    failed write can't tell it the client left. A closed peer makes the socket readable
+    with zero bytes; a live client sends nothing after its request, so it is not
+    readable (any bytes it did send are only peeked, not consumed).
+    """
+    try:
+        readable, _, _ = select.select([sock], [], [], 0)
+        return bool(readable) and sock.recv(1, socket.MSG_PEEK) == b""
+    except OSError:
+        return True
+
+
 def _frame_headers(f: Frame) -> dict:
     """Headers that identify a frame: on /stream parts and /api/jpeg responses."""
     return {"X-Seq": f.seq, "X-Wall-Time": repr(f.wall_time), "X-Start-Ns": f.start_ns,
@@ -794,8 +823,11 @@ def _make_handler(srv: CameraServer):
             srv.streams += 1                               # GIL makes += safe enough
             try:
                 while srv.running:
-                    f = srv.wait_next(seq, 5.0)
+                    f = srv.wait_next(seq, STREAM_POLL_S)
                     if f is None or f.seq == seq:
+                        if _client_gone(self.connection):   # no frames: no write to fail
+                            why = "client went away (seen while no frames came)"
+                            break
                         continue
                     fast = srv.settings.view == "fast"
                     if fast and f.jpeg is None:
@@ -914,10 +946,14 @@ def main(argv=None) -> None:
     a = p.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if a.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s")
-    from .sources import PicameraSource, RemoteSource, SyntheticSource
+    from .sources import NoCameraSource, PicameraSource, RemoteSource, SyntheticSource
 
     if a.source == "pi":
-        source = PicameraSource()
+        try:
+            source = PicameraSource()
+        except Exception as e:     # no camera, loose ribbon: still serve the IMU and status
+            log.error("camera not available, serving without it: %s", e)
+            source = NoCameraSource(f"{type(e).__name__}: {e}")
     elif a.source == "remote":
         source = RemoteSource(a.remote_url)
     else:

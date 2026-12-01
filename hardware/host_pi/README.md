@@ -15,7 +15,7 @@ reproduce it. Don't edit config on the Pi directly; edit it here and redeploy.
 
 | Path | What it is |
 |---|---|
-| `provision.sh` | Runs on the Pi as root. Installs packages (unattended-upgrades, git, uhubctl, avrdude), copies `rootfs/` over `/`, validates and reloads sshd, disables Bluetooth, brings up the camera link, moves the Wi-Fi connection out of netplan, installs uv and creates an SSH key for the login user, prints `REBOOT NEEDED` when needed. Idempotent. |
+| `provision.sh` | Runs on the Pi as root. Installs packages (unattended-upgrades, git, uhubctl, avrdude), copies `rootfs/` over `/`, validates and reloads sshd, disables Bluetooth, brings up the camera link, moves the Wi-Fi connection out of netplan and fixes its address (WIFI_ADDRESS), installs uv and creates an SSH key for the login user, prints `REBOOT NEEDED` when needed. Idempotent. |
 | `rootfs/etc/ssh/sshd_config.d/10-roboscope-keyonly.conf` | Key-only SSH, no root login (overrides the Imager's `50-cloud-init.conf`). |
 | `rootfs/etc/apt/apt.conf.d/20auto-upgrades` | Automatic apt update and upgrade **off** (since 2026-11-29: they ran just after power-up, while working). Upgrade both Pis with the telescope interface's **Upgrade OS** button or `scripts/upgrade_pis.sh`. |
 | `rootfs/etc/update-motd.d/95-roboscope-upgrade-age`, `rootfs/usr/local/lib/roboscope/upgrade-age.py` | Prints "N days since the last OS upgrade" at each SSH login, as a WARNING past 30 days or if none is recorded (stamp `/var/lib/roboscope/last-os-upgrade`, touched by `roboscope-os-upgrade`). The telescope interface shows the same reminder. `upgrade-age.py` is identical on both Pis. Installed mode 755 (the motd hook). |
@@ -44,7 +44,8 @@ the camera hub. `--code-only` repeats just the code sync and the restart.
 2. Boot it, then run `ssh max@roboscope.local true` once to accept the host key.
 3. `scripts/deploy_host_pi.sh <3B+ IP> <Zero Wi-Fi IP>` from the repo root. It asks for
    the 3B+'s sudo password.
-4. Reboot if it prints `REBOOT NEEDED`.
+4. Reboot if it prints `REBOOT NEEDED`. From then on Wi-Fi uses the fixed address
+   192.168.0.197 (`WIFI_ADDRESS` in provision.sh), whatever the board.
 
 ## Current state (2026-11-26)
 - Raspberry Pi OS Lite 64-bit, Trixie, kernel 6.18.50+rpt-rpi-v8. SD card: the

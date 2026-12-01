@@ -46,7 +46,9 @@
 #   4. Disables Bluetooth (service off now; dtoverlay=disable-bt from the next boot).
 #   5. Brings the camera link up now if the Zero is plugged in.
 #   6. Moves the Wi-Fi connection out of netplan into a NetworkManager keyfile (same
-#      step as hardware/camera_pi/provision.sh; there it saved ~55 s of every boot).
+#      step as hardware/camera_pi/provision.sh; there it saved ~55 s of every boot),
+#      then gives Wi-Fi the fixed address WIFI_ADDRESS (192.168.0.197), whatever the
+#      board, from the next boot.
 #   7. For the login user ($SUDO_USER, normally max): installs uv (official installer,
 #      into ~/.local/bin) if missing, creates an SSH key (~/.ssh/id_ed25519) if missing
 #      (deploy_host_pi.sh then authorizes it on the camera Zero), turns on linger and
@@ -60,6 +62,9 @@ cd "$(dirname "$0")"
 [ "$(id -u)" -eq 0 ] || { echo "run as root (sudo)" >&2; exit 1; }
 PI_USER=${SUDO_USER:-max}
 export DEBIAN_FRONTEND=noninteractive
+# Fixed Wi-Fi address of this Pi (step 6) and the router (gateway and DNS).
+WIFI_ADDRESS=192.168.0.197/24
+WIFI_GATEWAY=192.168.0.1
 
 echo "== packages"
 # Wait up to 15 min for the dpkg lock: maintenance (e.g. unattended-upgrade) may be
@@ -160,6 +165,26 @@ elif [ ${#yamls[@]} -gt 0 ]; then
     echo "  netplan config found but no generated Wi-Fi keyfile; left alone" >&2
 fi
 shopt -u nullglob
+
+echo "== Wi-Fi: fixed address $WIFI_ADDRESS"
+# A fixed LAN address, independent of the board. The router's DHCP reservations follow
+# the Wi-Fi MAC, so a replacement board came up at a new address (2026-12-01). Set on
+# every Wi-Fi profile (gateway and DNS: the router). It takes effect at the next
+# connection, i.e. after the reboot this asks for, so the SSH session running this
+# deploy isn't cut. The address must stay outside other devices' use: keep it reserved
+# (or outside the DHCP pool) on the router.
+wifi_changed=0
+while IFS=: read -r name type; do
+    [ "$type" = 802-11-wireless ] || continue
+    if [ "$(nmcli -g ipv4.method connection show "$name")" != manual ] \
+       || [ "$(nmcli -g ipv4.addresses connection show "$name")" != "$WIFI_ADDRESS" ]; then
+        nmcli connection modify "$name" ipv4.method manual ipv4.addresses "$WIFI_ADDRESS" \
+            ipv4.gateway "$WIFI_GATEWAY" ipv4.dns "$WIFI_GATEWAY"
+        echo "  $name: $WIFI_ADDRESS from the next connection"
+        wifi_changed=1
+    fi
+done < <(nmcli -t -f NAME,TYPE connection show)
+if [ $wifi_changed -eq 1 ]; then reboot_needed=1; fi
 
 echo "== user setup ($PI_USER): uv, SSH key"
 HOME_DIR=$(getent passwd "$PI_USER" | cut -d: -f6)

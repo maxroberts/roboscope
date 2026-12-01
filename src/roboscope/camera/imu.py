@@ -2,8 +2,8 @@
 
 Details:
     The IMU sits on the telescope tube, wired to the camera Zero's I2C pins
-    (documentation/hardware_plan_imu.md), so the Zero's camera server samples it and
-    serves `/api/imu`; the hub forwards that (`RemoteImu`), and the page `/imu`
+    (documentation/wiring_imu_zero.md; plan in documentation/hardware_plan_imu.md),
+    so the Zero's camera server samples it and serves `/api/imu`; the hub forwards that (`RemoteImu`), and the page `/imu`
     (static/imu.html) plots it. Like the rest of `roboscope.camera` this file runs on
     the Zero as `roboscope_camera`: stdlib only, no numpy needed.
 

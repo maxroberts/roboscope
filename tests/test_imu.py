@@ -11,7 +11,10 @@ Details:
       - the sampler's snapshot (columns, `after` filtering, error reporting and retry);
       - the camera server's /api/imu, /imu page and status flag, and 404 without an IMU;
       - the hub's RemoteImu forwarding (Zero → hub in one process), and its error when
-        the upstream is down.
+        the upstream is down;
+      - a server with no camera (NoCameraSource) still serving the IMU, with "no
+        camera: ..." as its last_error, and ending a /stream when its client leaves
+        even though no frame is ever written.
 """
 
 import json
@@ -169,5 +172,55 @@ def test_server_without_imu_has_no_imu_api():
         with pytest.raises(urllib.error.HTTPError) as e:
             get(base + "/api/imu")
         assert e.value.code == 404
+    finally:
+        srv.stop()
+
+
+def test_server_without_camera_still_serves_imu(monkeypatch):
+    """A Zero with no camera (NoCameraSource) keeps serving the IMU and reports why."""
+    from roboscope.camera import sources
+    monkeypatch.setattr(sources, "CAMERA_RETRY_S", 0.05)
+    sampler = imu.ImuSampler(imu.SyntheticImu, rate_hz=50)
+    srv = CameraServer(sources.NoCameraSource("RuntimeError: No camera number 0 found"),
+                       "127.0.0.1", 0, imu=sampler).start()
+    base = f"http://127.0.0.1:{srv.address[1]}"
+    try:
+        wait_samples(sampler, 5)
+        time.sleep(0.2)                                  # a few failed captures
+        st = json.loads(get(base + "/api/status")[1])
+        assert st["imu"] and st["info"]["model"] == "none"
+        assert st["last_error"].startswith("no camera: RuntimeError")
+        assert json.loads(get(base + "/api/imu?passive=1")[1])["available"]
+    finally:
+        srv.stop()
+
+
+def test_stream_without_camera_ends_when_client_leaves(monkeypatch):
+    """With no camera, /stream never writes; it must still notice a departed client.
+
+    Regression (2026-12-01): each hub reconnect left a /stream thread waiting forever,
+    and the Zero ran out of threads after ~6 h. Counts the server's live threads before
+    and after several clients open a stream and disconnect.
+    """
+    import socket
+    import threading
+
+    from roboscope.camera import server, sources
+    monkeypatch.setattr(sources, "CAMERA_RETRY_S", 0.05)
+    monkeypatch.setattr(server, "STREAM_POLL_S", 0.1)
+    srv = CameraServer(sources.NoCameraSource("no camera here"), "127.0.0.1", 0).start()
+    try:
+        time.sleep(0.2)
+        before = threading.active_count()
+        for _ in range(5):
+            s = socket.create_connection(("127.0.0.1", srv.address[1]))
+            s.sendall(b"GET /stream HTTP/1.1\r\nHost: x\r\n\r\n")
+            assert s.recv(15).startswith(b"HTTP/1.")      # headers sent, no frames follow
+            s.close()
+        deadline = time.monotonic() + 3
+        while threading.active_count() > before and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert threading.active_count() <= before
+        assert srv.streams == 0
     finally:
         srv.stop()

@@ -276,7 +276,8 @@ superseded: the handbox is no longer used. Where things stand:
      altitude, a rough magnetic azimuth to seed the first star, and a motion check
      ([hardware_plan_imu.md](hardware_plan_imu.md)). It replaces the planned LSM6DSOX.
      *Software built 2026-11-30* (reader, `/api/imu`, the hub's `/imu` page, I2C in the
-     Zero's provisioning); being wired to a replacement Zero with header pins.
+     Zero's provisioning). *Read on hardware 2026-12-01:* wired to a replacement Zero,
+     confirmed as a v3, sampling at 20 Hz. Next: accelerometer calibration (step 2).
   4. **First night:** a real star, then alignment on hardware.
 - **Flip mirror ordered** (a 1.25" unit with the camera on the straight-through port).
   This brings Stage 5's eyepiece/camera offset calibration within reach. The focus

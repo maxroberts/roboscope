@@ -9,7 +9,7 @@ edit config on the Pi directly; edit it here and redeploy.
 
 | Path | What it is |
 |---|---|
-| `provision.sh` | Runs on the Pi as root. Installs packages (incl. the camera stack from apt), copies `rootfs/` over `/`, validates and reloads sshd, disables Bluetooth, sets up the USB gadget link (replacing the stock `rpi-usb-gadget` setup), enables I2C for the tube IMU (`dtparam=i2c_arm=on`, i2c-dev, i2c-tools, user in group `i2c`), moves the Wi-Fi connection out of netplan, turns on systemd linger for `max` (so the first SSH login after a gap isn't ~5 s slower), installs the camera server to `/opt/roboscope` and restarts its service, prints `REBOOT NEEDED` when needed. Idempotent. Run it over Wi-Fi: the USB step can drop the USB link. |
+| `provision.sh` | Runs on the Pi as root. Installs packages (incl. the camera stack from apt), copies `rootfs/` over `/`, validates and reloads sshd, disables Bluetooth, sets up the USB gadget link (replacing the stock `rpi-usb-gadget` setup), enables I2C for the tube IMU (`dtparam=i2c_arm=on`, i2c-dev, i2c-tools, user in group `i2c`), moves the Wi-Fi connection out of netplan and fixes its address (WIFI_ADDRESS), turns on systemd linger for `max` (so the first SSH login after a gap isn't ~5 s slower), installs the camera server to `/opt/roboscope` and restarts its service, prints `REBOOT NEEDED` when needed. Idempotent. Run it over Wi-Fi: the USB step can drop the USB link. |
 | `rootfs/etc/ssh/sshd_config.d/10-roboscope-keyonly.conf` | Key-only SSH, no root login (overrides the Imager's `50-cloud-init.conf`). |
 | `rootfs/etc/apt/apt.conf.d/20auto-upgrades` | Automatic apt update and upgrade **off** (since 2026-11-29: they ran just after power-up, while working). Upgrade both Pis with the telescope interface's **Upgrade OS** button or `scripts/upgrade_pis.sh`. |
 | `rootfs/etc/update-motd.d/95-roboscope-upgrade-age`, `rootfs/usr/local/lib/roboscope/upgrade-age.py` | Prints "N days since the last OS upgrade" at each SSH login, as a WARNING past 30 days or if none is recorded (stamp `/var/lib/roboscope/last-os-upgrade`, touched by `roboscope-os-upgrade`). The telescope interface shows the same reminder. `upgrade-age.py` is identical on both Pis. Installed mode 755 (the motd hook). |
@@ -42,7 +42,9 @@ edit config on the Pi directly; edit it here and redeploy.
 4. `scripts/deploy_camera_pi.sh <Wi-Fi IP>` from the repo root (asks for the Pi's sudo
    password). Use the Wi-Fi address rather than `roboscopeCam.local`, which can resolve
    to the USB link.
-5. Reboot if it prints `REBOOT NEEDED`.
+5. Reboot if it prints `REBOOT NEEDED`. From then on Wi-Fi uses the fixed address
+   192.168.0.223 (`WIFI_ADDRESS` in provision.sh), whatever the board; DHCP gave a
+   replacement board a new address.
 
 ## Current state (2026-11-25)
 - Raspberry Pi OS Lite 32-bit, Trixie (Debian 13), kernel 6.18.60+rpt-rpi-v6. Fully

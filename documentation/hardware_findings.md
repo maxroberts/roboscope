@@ -1535,3 +1535,39 @@ messages:
     refinement: a slower slew for short reversals.
 - Window: a goto to +9.5° az was refused (HTTP 400, "the window is ±9°"). The anchor
   stayed at the zero.
+
+## 2026-12-01: tube IMU first read; Zero without a camera; fixed Wi-Fi addresses
+- Setup: the MinIMU-9 wired to a replacement Zero with header pins (the SD card moved
+  over; no camera on that board yet), per `wiring_imu_zero.md`. Provisioned with I2C on
+  and rebooted.
+- First scan found nothing, with **both SDA and SCL reading low** (`pinctrl get 2,3`),
+  although the Pi's own 1.8 kΩ pull-ups should hold them high. The cause was poor
+  contact in the user's connectors. After the user remade and rang them out, both lines
+  read high and `i2cdetect -y 1` showed **0x1d and 0x6b: a v3**, as assumed. Lesson: a
+  low idle bus means a connection fault, not software.
+- The camera server exited at startup without a camera ("No camera number 0 found"),
+  restarting every few seconds, so the IMU wasn't served. Fixed: `main()` falls back to
+  `NoCameraSource` and keeps serving the IMU and status, with "no camera: …" as
+  `last_error`.
+- About 6 h later the IMU page showed the Zero as disconnected. Its server was still
+  running, but every request failed with "RuntimeError: can't start new thread": 370
+  threads, all asleep, ~3 GB of virtual memory (the 32-bit address space, filled by
+  thread stacks). The cause was `/stream`, which noticed a departed client only when
+  a write failed. With no camera it never writes, so every reconnect from the hub's
+  stream left a thread waiting forever. Fixed: while no frames arrive, the stream
+  checks its socket for EOF every `STREAM_POLL_S` (5 s) and ends (`_client_gone` in
+  server.py). There is a regression test. After the redeploy the server runs 8 threads.
+  The same leak could hit a Zero with a camera whose capture stalls.
+- First readings, board at rest on the bench (200 samples over 10 s at 20.0 Hz, via the
+  hub), board frame, uncalibrated:
+  - accelerometer: (−0.374, −0.903, +0.302) g, |a| = 1.023 g (scale ~2% high; step 2
+    calibrates it); SD 1.5, 0.7, 1.0 mg per axis;
+  - gyro: bias (−1.10, +2.57, +0.10) °/s; SD 0.08, 0.08, 0.19 °/s;
+  - magnetometer: (1044, 1087, −1750) counts; SD 14, 4, 7 counts.
+- The replacement board got a new DHCP address (192.168.0.135), because the router's
+  reservations follow the Wi-Fi MAC. Both Pis now set a **fixed address** in their own
+  Wi-Fi profile (`WIFI_ADDRESS` in each provision.sh): Zero 192.168.0.223, 3B+
+  192.168.0.197; gateway and DNS 192.168.0.1. Both were rebooted and came up on them;
+  the 3B+ showed no power flags (`get_throttled` 0x0). The router's old reservations
+  still keep these addresses from other devices; if they are removed, keep the two
+  addresses outside the DHCP pool.
