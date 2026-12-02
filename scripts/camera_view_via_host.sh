@@ -1,17 +1,20 @@
 #!/bin/bash
 # Open the telescope interface (camera, mount, Pi status) and the IMU page in a browser,
 # from any machine with an SSH key on the host Pi.
-# Needs only ssh (not the repo or uv), so it suits a second computer. It prints the URL
-# and does not open a browser on this machine (often one reached only over remote
-# desktop), so browse to the printed URL from wherever you are.
+# Needs only ssh (not the repo or uv), so it suits a second computer. It prints the
+# page's URL and opens it in this machine's browser (`open` on macOS, `xdg-open` on
+# Linux; `--no-browser` skips that). When shared on the LAN (the default) that URL is
+# this machine's LAN address, e.g. http://192.168.0.50:47623/, which works the same from
+# this machine, from a remote-desktop viewer and from any other computer on the LAN
+# (user's choice, 2026-12-01: 127.0.0.1 confused which machine was meant).
 #
 # The camera hub (roboscope-camera.service on the host Pi, 3B+) listens only on the
 # 3B+'s loopback, port 47623. It gets frames from the camera Zero over the USB link and
 # renders the preview itself. This script opens one SSH local port forward:
 #     this machine 0.0.0.0:47623 -> 3B+ (Wi-Fi) -> hub on 127.0.0.1:47623
-# so nothing touches the Zero's Wi-Fi. It waits until the forward is up, prints
-# http://127.0.0.1:47623/ (and the LAN URL when shared), and keeps the tunnel open until
-# Ctrl-C (or until SSH drops). Everything the hub serves comes through the same forward,
+# so nothing touches the Zero's Wi-Fi. It waits until the forward is up, prints and
+# opens the URL (the LAN one when shared, http://127.0.0.1:47623/ with --private), and
+# keeps the tunnel open until Ctrl-C (or until SSH drops). Everything the hub serves comes through the same forward,
 # including the tube IMU page at /imu; both URLs are printed.
 #
 # By default the forward listens on all interfaces, so other computers on the LAN can
@@ -23,8 +26,9 @@
 # whether to allow incoming connections for ssh. With the repo, `uv run python
 # scripts/camera_view.py` opens a private (loopback) tunnel the same way.
 #
-# Usage: scripts/camera_view_via_host.sh [--private] [host_pi] [local_port]
-#   --private   listen on this machine's loopback only (no LAN access)
+# Usage: scripts/camera_view_via_host.sh [--private] [--no-browser] [host_pi] [local_port]
+#   --private     listen on this machine's loopback only (no LAN access)
+#   --no-browser  only print the URL
 #   host_pi     the 3B+ (default roboscope.local)
 #   local_port  default 47623 (= roboscope.camera.client.PORT); change it if another
 #               camera view already holds that port
@@ -33,7 +37,14 @@
 set -euo pipefail
 
 BIND=0.0.0.0                         # open to the LAN by default; see above
-if [ "${1:-}" = "--private" ]; then BIND=127.0.0.1; shift; fi
+BROWSER=1
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --private) BIND=127.0.0.1; shift ;;
+        --no-browser) BROWSER=0; shift ;;
+        *) break ;;
+    esac
+done
 HOST_PI=${1:-roboscope.local}
 LPORT=${2:-47623}
 REMOTE_PORT=47623                    # roboscope.camera.client.PORT
@@ -66,13 +77,21 @@ for _ in $(seq 1 40); do
 done
 nc -z 127.0.0.1 "$LPORT" 2>/dev/null || { echo "tunnel did not come up within 20 s" >&2; exit 1; }
 
+if [ "$BIND" = 0.0.0.0 ]; then
+    # This machine's LAN address: the interface of the default route. If it can't be
+    # found, fall back to the loopback URL (still works on this machine).
+    ifc=$(route -n get default 2>/dev/null | awk '/interface:/{print $2}')
+    ip=$( (ipconfig getifaddr "$ifc" || hostname -I | cut -d" " -f1) 2>/dev/null || true)
+    [ -n "$ip" ] && URL="http://$ip:$LPORT/"
+fi
 echo "telescope interface: $URL  tube IMU: ${URL}imu  (Ctrl-C to close)"
 if [ "$BIND" = 0.0.0.0 ]; then
-    # This machine's LAN address: the interface of the default route.
-    ifc=$(route -n get default 2>/dev/null | awk '/interface:/{print $2}')
-    ip=$( (ipconfig getifaddr "$ifc" || hostname -I | cut -d" " -f1) 2>/dev/null)
-    lan="http://${ip:-THIS-MACHINE-IP}:$LPORT/"
-    echo "SHARED on the LAN: $lan  tube IMU: ${lan}imu"
-    echo "  (no login; anyone on the LAN can change camera settings and steer the mount)"
+    echo "  SHARED on the LAN: no login; anyone on the LAN can change camera settings and"
+    echo "  steer the mount"
+fi
+if [ $BROWSER -eq 1 ]; then
+    if command -v open >/dev/null; then open "$URL"
+    elif command -v xdg-open >/dev/null; then xdg-open "$URL" >/dev/null 2>&1 || true
+    fi
 fi
 wait "$SSH_PID"

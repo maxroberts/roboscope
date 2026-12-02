@@ -63,12 +63,14 @@ experimental results are in `documentation/hardware_findings.md`.
   a sudoers rule allows `/usr/local/sbin/roboscope-os-upgrade` only; the Zero via the
   3B+). The telescope interface's Upgrade OS button does the same in the background. Automatic upgrades are off on both
   (user's choice, 2026-11-29); logins and the telescope interface warn after 30 days.
-- `scripts/camera_view_via_host.sh [--private] [host_pi]`: the telescope interface through an SSH
-  tunnel to the camera hub on the 3B+, with plain ssh (no repo needed). By default the
-  tunnel is open to the LAN (user's choice), so other computers just browse to
-  http://<this machine's IP>:47623/ (and `/imu` for the tube IMU) with no key; anyone
-  on the LAN can then change camera settings and steer the mount while it runs.
-  `--private` = loopback only.
+- `scripts/camera_view_via_host.sh [--private] [--no-browser] [host_pi]`: the telescope
+  interface through an SSH tunnel to the camera hub on the 3B+, with plain ssh (no repo
+  needed). By default the tunnel is open to the LAN (user's choice), and the script
+  prints and opens the LAN URL, http://<this machine's IP>:47623/ (`/imu` for the tube
+  IMU), e.g. http://192.168.0.50:47623/. Give the user that URL, not 127.0.0.1: they
+  browse from another machine and remote desktop, and loopback URLs confused which
+  machine was meant (2026-12-01). Anyone on the LAN can change camera settings and
+  steer the mount while it runs. `--private` = loopback only.
 - `uv run python scripts/camera_view.py [--synthetic]`: the telescope interface in
   the browser, via an SSH tunnel to the camera hub on the 3B+ (`--host
   roboscopeCam.local` for the Zero's own server). Camera architecture: the Zero

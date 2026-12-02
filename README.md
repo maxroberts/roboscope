@@ -75,7 +75,7 @@ http://127.0.0.1:47623/imu):
 ```sh
 uv run python scripts/camera_view.py            # http://127.0.0.1:47623/
 uv run python scripts/camera_view.py --synthetic  # simulated camera, mount and IMU, no Pi needed
-scripts/camera_view_via_host.sh                  # same tunnel with plain ssh, shared on the LAN
+scripts/camera_view_via_host.sh                  # same, plain ssh, shared: opens http://<this machine's LAN IP>:47623/
 scripts/deploy_camera_pi.sh <Zero IP>            # push Zero config + camera server
 scripts/deploy_host_pi.sh --code-only <3B+ IP>   # push code to the 3B+, restart the hub
 scripts/upgrade_pis.sh <3B+ IP>                  # OS upgrade on both Pis (or the page's Upgrade OS button)
