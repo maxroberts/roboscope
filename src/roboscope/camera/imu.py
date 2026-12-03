@@ -25,8 +25,12 @@ Details:
         axis is a little-endian int16, x, y, z.
       - Units: accel in g at 1/16384 g per count, gyro in °/s at 1/114 °/s per count
         (Pololu's READMEs: "16384 corresponds to approximately 1 g" at ±2 g, "114
-        corresponds to approximately 1 dps" at ±250 dps). The magnetometer stays in
-        raw counts: it is uncalibrated anyway (hard/soft iron), and a heading doesn't
+        corresponds to approximately 1 dps" at ±250 dps). ST's datasheets [3][4] give
+        0.061 mg/LSB at ±2 g (16,393 counts per g, so 16384 reads 0.05% high, well
+        inside what the accelerometer calibration fixes) and 8.75 mdps/digit at
+        ±245 °/s (114.3 per °/s); they also confirm the WHO_AM_I values and I2C
+        addresses above. The magnetometer stays in raw counts (0.160 mgauss per count
+        at ±4 gauss [3]): it is uncalibrated anyway (hard/soft iron), and a heading doesn't
         depend on its scale. The magnetometer only updates at 6.25 Hz, so at the
         sampling rate it shows steps.
       - Version check: a MinIMU-9 v2 (LSM303DLHC at 0x19/0x1E, L3GD20 WHO_AM_I 0xD4)
@@ -48,6 +52,12 @@ Details:
 
     [1] https://github.com/pololu/lsm303-arduino (LSM303.cpp, LSM303.h, README.md)
     [2] https://github.com/pololu/l3g-arduino (L3G.cpp, L3G.h, README.md)
+    [3] ST, LSM303D datasheet, DocID023312 Rev 2 (Nov 2013): sensitivity table p. 10,
+        I2C addresses p. 22, WHO_AM_I p. 28/31. Local copy
+        documentation/LSM303D-datasheet.pdf, from https://www.pololu.com/file/0J703/LSM303D.pdf
+    [4] ST, L3GD20H datasheet, DocID023469 Rev 2 (Mar 2013): sensitivity p. 10, I2C
+        addresses p. 28, WHO_AM_I p. 34/36. Local copy
+        documentation/L3GD20H-datasheet.pdf, from https://www.pololu.com/file/0J731/L3GD20H.pdf
 """
 
 import fcntl

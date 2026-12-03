@@ -1571,3 +1571,55 @@ messages:
   the 3B+ showed no power flags (`get_throttled` 0x0). The router's old reservations
   still keep these addresses from other devices; if they are removed, keep the two
   addresses outside the DHCP pool.
+
+## 2026-12-03: new Uno; IMU on the original Zero; one uncommanded-alt alarm
+- Setup: the user's rewiring with a new Uno R3 (USB serial 75335313437351D0A241) on the
+  3B+, the IMU moved to the original Zero W (same SD card; it came up on the fixed
+  192.168.0.223), camera reconnected. Firmware uploaded and verified (11,002 bytes);
+  both motor-board links up; CAL gave 189/169, as on 2026-11-24.
+- All checks passed with nothing moving: no power flags on either Pi; USB link 0.35 ms;
+  camera fast view ~28 fps through the hub (after waking from idle); IMU 19.9 Hz, no
+  missed samples.
+- **One alarm, not reproduced.** At 12:17:10, mount idle and still uncalibrated, nothing
+  commanded, the firmware logged `EVT uncommanded alt delta=-1 pwm=255 STOP NOT
+  ACKNOWLEDGED - CUT POWER`. That is one status poll claiming full drive (PWM 255) with
+  1 count of motion, followed by a single failed Stop handshake (the uncommanded-motion
+  guard tries Stop once per poll, not with stopAxis's retries). No further event; the
+  link stayed up. It came 2 s after the camera's fast stream started (Zero to 30 fps
+  and 100% CPU, powered from the same 3B+ USB ports as the Uno), so a dip on that rail
+  was a candidate cause.
+  - Repeat (calibrated, user present): the fast stream started and stopped 10 times
+    (20 s on, 10 s off) while /api/mount was polled every 0.5 s. No new event, no
+    position change, links up, `get_throttled` 0x0 on both Pis.
+  - Most likely a single corrupted status read (like the PWM 252 garbage of
+    2026-11-24), but not proven. The firmware logs only an event's start, so how long
+    it lasted is unknown. Before CAL the encoder counts may not show real motion.
+- **Nudge test** (first look; the user says some bumps weren't representative: the setup
+  wasn't fully mounted and one bump was too hard): the user pushed the tube by hand
+  in altitude and azimuth, mount calibrated, nothing commanded, /api/mount polled
+  every 0.2 s for 150 s. Result: no events, no link change, and the position moved
+  by only 0.0002° in altitude (about 1 count) over the whole run. Bumps don't reach
+  the motor-shaft encoders, presumably because the gearing can't be back-driven by
+  pushing the tube (drive type not confirmed). So bumps alone shouldn't trip the
+  uncommanded-motion guard, but a pointing shift from a bump (flex, slip) would be
+  invisible to the encoders; only the IMU or a plate solve would see it. To repeat
+  with the tube mounted and realistic bumps.
+- **Nudge test repeated, camera and IMU mounted on the tube** (user's realistic bumps:
+  altitude both ways, azimuth both ways). The mount was calibrated and nothing was
+  commanded. /api/mount was polled every 0.2 s and every IMU sample (20 Hz) was
+  recorded for 150 s.
+  - Encoders: **no change at all** (az 0.0000°, alt 0.0000° at the end); no guard
+    events, links up, no power flags.
+  - IMU: 4 bumps, each 0.1–0.2 s long, peak rotation rates of 8.7, 11.3, 22.3 and
+    13.2 °/s. Lasting tilt change of the gravity vector (2 s at rest before vs after
+    each bump): 192, 92, 855 and 200 arcsec; **537 arcsec (0.15°) from start to end**.
+    The noise of that measure is a few tens of arcsec (a dry run at rest gave 15–48").
+  - So realistic bumps shift the pointing by up to ~0.24° (most of the camera's ~0.3°
+    field) without the encoders seeing it: flex, slip in the drive or clutch, or the
+    tube or IMU shifting in their mounts. The IMU sees the tilt part (altitude and
+    roll); a shift purely in azimuth would show only in the gyro or a plate solve. The
+    test can't tell which part moved; a camera image before and after would.
+  - Design consequence: the uncommanded-motion guard needs no special case for bumps
+    (they never reach it), but the pointing model does. A gyro spike above a few °/s
+    with the mount stopped should mark the pointing as suspect, until a plate solve
+    (or the IMU tilt) re-establishes it.

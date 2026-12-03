@@ -15,6 +15,9 @@ Details:
         (`ssh -L <port>:127.0.0.1:47623 max@roboscope.local`, key auth, BatchMode). So
         viewers need an SSH key on the 3B+ only, and nothing depends on the Zero's
         Wi-Fi.
+    `SshTunnel(bind="0.0.0.0")` shares the forward with the LAN (scripts/camera_view.py
+    does by default; `lan_address()` gives the URL's address); `connect()` keeps it on
+    loopback.
     `connect(host="roboscopeCam.local")` (or "10.12.194.1" over USB) still reaches the
     Zero's own server directly, which helps with debugging. `CameraClient(base_url)` also
     works directly, e.g. against a local `--source synthetic` server in the tests.
@@ -59,6 +62,10 @@ class CameraError(RuntimeError):
 class SshTunnel:
     """SSH local port forward to the server's loopback port; a context manager.
 
+    `bind` is the local address the forward listens on: "127.0.0.1" (default) for this
+    machine only, "0.0.0.0" to share it with the LAN (scripts/camera_view.py does that
+    by default; anyone on the LAN can then use the page, including the Mount panel).
+
     Raises:
         CameraError: the tunnel didn't come up within `timeout_s` (wrong host, no key,
             or the forward failed).
@@ -66,7 +73,7 @@ class SshTunnel:
 
     def __init__(self, host: str = DEFAULT_HOST, user: str = DEFAULT_USER,
                  remote_port: int = PORT, local_port: int = PORT,
-                 timeout_s: float = 15.0):
+                 timeout_s: float = 15.0, bind: str = "127.0.0.1"):
         self.local_port = local_port or _free_port()
         # Remote `cat` reads our stdin pipe. If this process dies (even SIGKILL, or a
         # `uv run` wrapper that doesn't forward SIGTERM), the pipe closes, cat exits
@@ -75,7 +82,7 @@ class SshTunnel:
         self.proc = subprocess.Popen(
             ["ssh", "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes",
              "-o", "ServerAliveInterval=10",
-             "-L", f"{self.local_port}:127.0.0.1:{remote_port}", f"{user}@{host}",
+             "-L", f"{bind}:{self.local_port}:127.0.0.1:{remote_port}", f"{user}@{host}",
              "cat >/dev/null"],
             stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         deadline = time.monotonic() + timeout_s
@@ -100,6 +107,21 @@ class SshTunnel:
 
     def __exit__(self, *exc):
         self.close()
+
+
+def lan_address() -> str | None:
+    """This machine's LAN IPv4 address (the default route's interface), or None.
+
+    Connecting a UDP socket only picks the outgoing interface; it sends no packets.
+    Used by scripts/camera_view.py to print a URL that works from other machines.
+    """
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("10.255.255.255", 1))
+            ip = s.getsockname()[0]
+        return None if ip.startswith("127.") or ip == "0.0.0.0" else ip
+    except OSError:
+        return None
 
 
 def _free_port() -> int:

@@ -71,9 +71,10 @@ experimental results are in `documentation/hardware_findings.md`.
   browse from another machine and remote desktop, and loopback URLs confused which
   machine was meant (2026-12-01). Anyone on the LAN can change camera settings and
   steer the mount while it runs. `--private` = loopback only.
-- `uv run python scripts/camera_view.py [--synthetic]`: the telescope interface in
-  the browser, via an SSH tunnel to the camera hub on the 3B+ (`--host
-  roboscopeCam.local` for the Zero's own server). Camera architecture: the Zero
+- `uv run python scripts/camera_view.py [--synthetic] [--private]`: the telescope
+  interface in the browser, via an SSH tunnel to the camera hub on the 3B+ (`--host
+  roboscopeCam.local` for the Zero's own server). Shared on the LAN and opened at the
+  LAN URL by default, like camera_view_via_host.sh; `--private` = loopback only. Camera architecture: the Zero
   (`roboscope-camera` system service) serves the 3B+ only, over USB: by default a
   hardware-encoded colour JPEG stream at 30 fps ("fast" view), and raw frames for
   locate or the "raw" view; the 3B+'s hub (`systemctl --user` service

@@ -3,7 +3,8 @@
 This is the single reference for how the tube IMU connects to the camera Zero. The plan
 ([hardware_plan_imu.md](hardware_plan_imu.md)) and the reader
 (`src/roboscope/camera/imu.py`) point here. The board's own schematic is stored next to
-this file: [minimu-9-v3-schematic-diagram.pdf](minimu-9-v3-schematic-diagram.pdf) [1].
+this file: [minimu-9-v3-schematic-diagram.pdf](minimu-9-v3-schematic-diagram.pdf) [1],
+with the datasheets of its two chips, the LSM303D and the L3GD20H [4].
 
 **Status (2026-12-01):** wired by the user to a replacement Zero with header pins (the SD
 card moved over; no camera connected on that board yet). Confirmed: `i2cdetect -y 1`
@@ -87,3 +88,9 @@ reboot), run `i2cdetect -y 1` on the Zero:
    GP3 SCL, GND pins), "GP2 (SDA) and GP3 (SCL) have fixed 1.8 kΩ resistors" (pull-ups to
    3.3 V per the table), and pin 1's position on Zero models.
    https://www.raspberrypi.com/documentation/computers/raspberry-pi.html#gpio
+4. ST, *LSM303D* and *L3GD20H* datasheets (the board's two chips; read 2026-12-03),
+   stored next to this file: [LSM303D-datasheet.pdf](LSM303D-datasheet.pdf),
+   [L3GD20H-datasheet.pdf](L3GD20H-datasheet.pdf). From Pololu's product page:
+   https://www.pololu.com/file/0J703/LSM303D.pdf,
+   https://www.pololu.com/file/0J731/L3GD20H.pdf. Each gives the chip's I2C addresses by
+   SA0 (LSM303D p. 22, L3GD20H p. 28) and its supply range.

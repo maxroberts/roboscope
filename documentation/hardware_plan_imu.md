@@ -139,3 +139,13 @@ as the Zero.
 4. Pololu, L3G Arduino library (`L3G.cpp`, `L3G.h`, `README.md`; read 2026-11-30).
    L3GD20H registers, `enableDefault()` values, and "114 corresponds to approximately 1
    dps" at ±250 dps. https://github.com/pololu/l3g-arduino
+5. ST, *LSM303D* datasheet, DocID023312 Rev 2, November 2013 (read 2026-12-03).
+   Sensitivities (0.061 mg/LSB at ±2 g, 0.160 mgauss/LSB at ±4 gauss; p. 10), I2C
+   addresses 0x1D/0x1E by SA0 (p. 22), WHO_AM_I 0x49 (p. 28). Local copy
+   [LSM303D-datasheet.pdf](LSM303D-datasheet.pdf), from
+   https://www.pololu.com/file/0J703/LSM303D.pdf
+6. ST, *L3GD20H* datasheet, DocID023469 Rev 2, March 2013 (read 2026-12-03).
+   Sensitivity 8.75 mdps/digit at ±245 °/s (p. 10), I2C addresses 0x6B/0x6A by SA0
+   (p. 28), WHO_AM_I 0xD7 (p. 34). Local copy
+   [L3GD20H-datasheet.pdf](L3GD20H-datasheet.pdf), from
+   https://www.pololu.com/file/0J731/L3GD20H.pdf

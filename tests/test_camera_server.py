@@ -18,6 +18,8 @@ Details:
         validation of view, fast_fps and lens_shading;
       - idle mode switching and waking;
       - `client.connect()` on the host Pi going straight to the local hub;
+      - `SshTunnel`'s listen address (loopback by default, `bind` for LAN sharing) and
+        `lan_address()`;
       - `preview_size` in `render_preview` (shrinks by max-pool, no double reduction for
         frames that arrive reduced) and in settings validation.
 """
@@ -223,3 +225,38 @@ def test_octet_stream_and_client_log(cam, caplog):
                                               for r in caplog.records):
         time.sleep(0.05)
     assert any("stream closed" in r.getMessage() for r in caplog.records)
+
+
+def test_ssh_tunnel_listen_address(monkeypatch):
+    """SshTunnel listens on loopback by default and on the given `bind` (LAN sharing).
+
+    Popen is faked (no ssh is run); a local listener stands in for the forward so the
+    tunnel's readiness check passes. Also checks lan_address() returns an IPv4 or None.
+    """
+    import ipaddress
+    import socket
+
+    from roboscope.camera import client
+
+    calls = []
+
+    class FakeProc:
+        def __init__(self, args, **kw):
+            calls.append(args)
+        def poll(self):
+            return None
+        def terminate(self):
+            pass
+        def wait(self, t=None):
+            return 0
+
+    monkeypatch.setattr(client.subprocess, "Popen", FakeProc)
+    with socket.socket() as ls:
+        ls.bind(("127.0.0.1", 0)); ls.listen()
+        port = ls.getsockname()[1]
+        client.SshTunnel("h", "u", local_port=port).close()
+        client.SshTunnel("h", "u", local_port=port, bind="0.0.0.0").close()
+    forwards = [a[a.index("-L") + 1] for a in calls]
+    assert forwards == [f"127.0.0.1:{port}:127.0.0.1:47623", f"0.0.0.0:{port}:127.0.0.1:47623"]
+    ip = client.lan_address()
+    assert ip is None or ipaddress.IPv4Address(ip)

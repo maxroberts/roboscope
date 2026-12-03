@@ -65,6 +65,10 @@ Details:
     and reopened every RETRY_S. Encoder LED calibration (`calibrate()`, CAL) is needed
     after every mount power-up; the status reports `calibrated`.
 
+    Status reports the last 3 firmware events ("EVT ..." lines). `clear_events()` (the
+    page's Clear messages, POST /api/mount/clear_events) hides those so far; it only
+    changes what status shows, not the controller's own event list.
+
     Used by: roboscope.camera.server (the /api/mount endpoints). Tested with
     `SimulatedController` (tests/test_mount_jog.py, tests/test_mount_goto.py).
 """
@@ -120,6 +124,9 @@ class MountJog:
         self.error = "connecting"
         self.pos = None                       # latest controller Position
         self.busy = ""                        # "calibrating" while CAL runs
+        # clear_events(): (controller, number of its events cleared). Status shows only
+        # events after that; a new controller (reconnect) shows all of its own.
+        self._events_cleared: tuple[MotorController | None, int] = (None, 0)
         self._speed = {a: 0.0 for a in AXES}  # what we commanded, deg/s (0 = stopped)
         self._sent = {a: 0.0 for a in AXES}   # monotonic time of that command
         self._deadline = {a: 0.0 for a in AXES}
@@ -208,11 +215,34 @@ class MountJog:
             "speed_dps": dict(self._speed),
             "max_speed_dps": {a: round(self.max_speed(a), 3) for a in AXES} if mc else None,
             "default_speed_dps": DEFAULT_SPEED_DPS,
-            "events": (mc.events[-3:] if mc else []),
+            "events": self._shown_events(mc),
             "goto": dict(self.goto_state),
             "goto_window": {"anchor": self.anchor, "limit_deg": self.limit_deg,
                             "usable_deg": self.limit_deg - EDGE_MARGIN_DEG},
         }
+
+    def clear_events(self) -> dict:
+        """Hide the firmware events reported so far from `status()`; return the status.
+
+        For the page's "Clear messages" button: an event such as "EVT uncommanded ..."
+        otherwise stays in the Mount panel until the hub restarts. Only the display is
+        cleared: `MotorController.events` itself is left intact, because
+        `MotorController.move_by` compares its length to notice a firmware stop. Later
+        events are shown as usual; the live `error` (e.g. a board not answering) is a
+        current condition and isn't cleared. Logged, so the hub log keeps the record.
+        """
+        mc = self.mc
+        if mc is not None:
+            self._events_cleared = (mc, len(mc.events))
+            log.info("mount events cleared from the page (%d so far)", len(mc.events))
+        return self.status()
+
+    def _shown_events(self, mc: MotorController | None) -> list[str]:
+        """The last 3 firmware events not cleared by `clear_events()` (status's "events")."""
+        if mc is None:
+            return []
+        owner, n = self._events_cleared
+        return mc.events[n if owner is mc else 0:][-3:]
 
     # -- goto --------------------------------------------------------------------
 

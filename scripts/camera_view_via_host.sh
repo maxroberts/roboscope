@@ -24,7 +24,7 @@
 # its unit does): the pages have no login. Closing the script closes it. The user chose
 # this default (2026-11-26). `--private` listens on loopback only. macOS may ask once
 # whether to allow incoming connections for ssh. With the repo, `uv run python
-# scripts/camera_view.py` opens a private (loopback) tunnel the same way.
+# scripts/camera_view.py` opens the same shared tunnel (also `--private`).
 #
 # Usage: scripts/camera_view_via_host.sh [--private] [--no-browser] [host_pi] [local_port]
 #   --private     listen on this machine's loopback only (no LAN access)

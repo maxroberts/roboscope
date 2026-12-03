@@ -2,51 +2,85 @@
 <!--
   roboscope telescope interface (camera view and settings, mount steering and gotos,
   Pi status and OS upgrades), served by roboscope.camera.server at "/".
-  Shows the preview in a canvas, scaled to the panel width. The page reads
-  /stream?type=octet (the multipart stream labelled as plain bytes, which browsers
-  stream to fetch() without special handling) and splits the parts itself, so it knows each frame's X-Seq and
-  X-Wall-Time: it draws the frame stamp ("#seq HH:MM:SS.d" and the frame's age on
-  arrival, from the camera Pi's clock vs this computer's, so only as good as both
-  clocks), the crosshair, and a box around the last located star at screen resolution.
-  If decoding falls behind, it draws only the newest frame. Errors (stream failures with
-  how far the stream got, script errors) are shown on the page and also sent to the
-  server's log (POST /api/client_log), so they can be read on the hub with journalctl. View "fast" (default) is the
-  camera's colour JPEG stream (smooth scaling); "raw" is the linear preview (pixelated
-  scaling, so pixels stay visible). "True colour" (this browser only, saved locally)
-  shows the image unfiltered; off, it is grey, red-tinted in the night theme. The image
-  is shown rotated 180° by default (BASE_FLIP, the user's choice, 2026-11-29, so the
-  scene moves the right way with the mount buttons); "Flip" horizontal / vertical (this
-  browser only, saved locally, default off) mirrors it further, with the star box. Display
-  only: star positions, snapshots and .npy downloads keep the sensor's own orientation. Stretch,
-  preview size and preview fps apply to the raw view only, fast fps and "Lens shading"
-  (measured, flat or stock ISP tables, a camera setting; a change reopens the camera) to the fast
-  view. Exposure and gain each have a number box and a log-scale slider (gain 1–64×; a
-  tick marks ~12×, where the sensor's analogue gain ends and digital multiplication
-  starts, measured 2026-11-29).
-  It lets the user change CameraSettings (POST /api/settings),
-  run a star locate (GET /api/locate), download a snapshot or a raw .npy frame, and
-  polls /api/status every 2 s. When status.imu is true, a "Tube IMU page" link leads to
-  /imu (static/imu.html). With a mount (server --mount; GET /api/mount answers),
-  a Mount panel steers it: hold ▲▼◀▶ or the arrow keys to move, release to stop
-  (200 ms jog heartbeats; the server stops an axis 0.6 s after the last one, so a
-  closed tab or lost network stops it too). ■, Space or Esc stops both axes; leaving
-  the tab or window stops them as well. Speed in °/s, default from the server, clamped
-  there to each axis's maximum. The presets are the AudioStar handbox's speeds 1–8,
-  from the NG manual's "Slew Speeds" table (°/s). A "goto" line shows a scripted goto
-  (POST /api/mount/goto, e.g. from align.HubMount): its state, phase and target, and
-  the travel window's anchor. Any button, arrow key or Stop cancels it. Positions are mount degrees from the controller's
-  zero, not sky coordinates, and which way "+" turns each axis isn't verified yet. Two error lines: a rejected setting stays shown until
-  the next accepted change; below it, the camera's current capture error (status
-  last_error, empty once captures succeed again) or a failed status poll. Below those, a reminder when a Pi's OS hasn't been upgraded
-  for more than status.os_upgrade_warn_days (30) or never (status.os_upgrade_days,
-  from the upgrade stamp). On a Pi, an "Upgrade OS (both Pis)" button below it
-  (after a confirm) POSTs /api/os_upgrade, which starts the upgrade in the background on
-  this Pi and, through the hub, on the Zero; GET /api/os_upgrade is polled every 3 s
-  while one runs (and once at load) to show each Pi's state, the end of its log and
-  whether it needs a reboot. There is no reboot button. When the server limits preview fps per preview size
-  (status.max_preview_fps, the hub), the limit for the chosen size is shown next to
-  the fps box, and the server clamps requests to it. Dark, dim-red theme ("night") by default to keep the
-  observer's dark adaptation; the "day" toggle switches to a neutral theme.
+
+  Layout (redesigned 2026-12-03 at the user's request: compact, no dead space, grouped
+  by task; mount and IMU above the image, camera controls beside it):
+    - Header bar: name; chips for the camera (model, capture fps or "error", idle) and
+      the mount (ready / not calibrated / calibrating… / fault / not connected; shown
+      only with a mount), red-bordered when something needs attention; the day/night
+      theme button.
+    - Top band, side by side (wrapping on narrow windows):
+      Mount (only with a mount; server --mount, GET /api/mount answers): the ▲▼◀▶ pad,
+        the az/alt readout, speed (°/s, default from the server, clamped there to each
+        axis's maximum, shown in the box's tooltip) with the handbox-speed presets,
+        and Calibrate encoders in the heading. A "moving" line appears while an axis
+        moves and a "goto" line while a scripted goto runs (POST /api/mount/goto, e.g.
+        from align.HubMount: state, phase, target, travel window's anchor).
+      Tube IMU (when status.imu): a live readout from /api/imu (polled every 0.5 s,
+        passive), board frame and uncalibrated: tilt change since the reference ("zero"
+        sets it; the first reading otherwise), in arcmin; rotation rate (gyro minus its
+        10 s mean), °/s; the last bump (rate above IMU_BUMP_DPS, 4 °/s: when and its
+        peak), because bumps can shift the pointing without any encoder change
+        (hardware_findings.md, 2026-12-03); |a| in g. "plots →" opens /imu
+        (static/imu.html).
+      Messages: every error and event line on the page, shown only while one has
+        text. Lines: a refused mount command; the calibration hint, the mount's
+        current error and its last 3 firmware events (e.g. "EVT uncommanded ..."); a
+        rejected setting; the camera's capture error (status last_error, empty once
+        captures succeed) or a failed status poll; a browser error (script errors, a
+        stalled stream); the OS-upgrade reminder. "Clear" empties the page-side lines
+        (refused command, rejected setting, browser error) and hides the mount's events
+        so far (POST /api/mount/clear_events; later events still show). Current
+        conditions are rewritten by the next poll and stay until they end.
+    - Below: the live view, sized by fitView() to the largest 4:3 box that fits the
+      window below the band and beside the camera column (re-sized on window resize
+      and when the band changes height; windows ≤ 900 px wide stack everything). Then
+      the camera column:
+      Camera: exposure and gain, each a number box plus a log-scale slider (gain 1–64×;
+        a tick marks ~12×, where the sensor's analogue gain ends and digital
+        multiplication starts, measured 2026-11-29); sensor mode.
+      Image: view, then only that view's settings: fast fps and lens shading for "fast"
+        (measured, flat or stock ISP tables, a camera setting; a change reopens the
+        camera), stretch, black/white, preview size and fps for "raw" (when the server
+        limits preview fps per size, status.max_preview_fps on the hub, the limit is
+        shown next to the fps box and the server clamps to it). Toggles: crosshair (a
+        server setting), true colour and flip H/V (this browser only, saved locally).
+      Tools: Locate star (GET /api/locate; the result is listed below), Snapshot,
+        Raw .npy.
+      Status (collapsed; the summary shows capture fps and CPU temperature): the
+        camera's details and, on a Pi, "Upgrade OS (both Pis)" (after a confirm, POST
+        /api/os_upgrade starts the upgrade in the background on this Pi and, through
+        the hub, on the Zero; GET /api/os_upgrade is polled every 3 s while one runs,
+        and once at load, to show each Pi's state, the end of its log and whether it
+        needs a reboot; there is no reboot button). The reminder fires when a Pi's OS
+        hasn't been upgraded for more than status.os_upgrade_warn_days (30) or never.
+
+  Live view: the page reads /stream?type=octet (the multipart stream labelled as plain
+  bytes, which browsers stream to fetch() without special handling) and splits the
+  parts itself, so it knows each frame's X-Seq and X-Wall-Time. It draws the frame
+  stamp ("#seq HH:MM:SS.d" and the frame's age on arrival, from the camera Pi's clock vs
+  this computer's, so only as good as both clocks), the crosshair, and a box around the
+  last located star at screen resolution. If decoding falls behind, it draws only the
+  newest frame. Errors are also sent to the server's log (POST /api/client_log), so
+  they can be read on the hub with journalctl. View "fast" (default) is the camera's
+  colour JPEG stream (smooth scaling); "raw" is the linear preview (pixelated scaling,
+  so pixels stay visible). "True colour" (default on) shows the image unfiltered; off,
+  it is grey, red-tinted in the night theme. The image is shown rotated 180° by default
+  (BASE_FLIP, the user's choice, 2026-11-29, so the scene moves the right way with the
+  mount buttons); flip H/V mirror it further, with the star box. Display only: star
+  positions, snapshots and .npy downloads keep the sensor's own orientation.
+
+  Mount steering: hold a pad button or an arrow key to move, release to stop (200 ms
+  jog heartbeats; the server stops an axis 0.6 s after the last one, so a closed tab or
+  lost network stops it too). ■, Space or Esc stops both axes; leaving the tab or
+  window stops them as well. The presets are the AudioStar handbox's speeds 1–8, from
+  the NG manual's "Slew Speeds" table (°/s). Any jog, Stop or calibrate cancels a
+  running goto. Positions are mount degrees from the controller's zero, not sky
+  coordinates, and which way "+" turns each axis isn't verified yet.
+
+  The page changes CameraSettings with POST /api/settings and polls /api/status every
+  2 s, /api/mount and /api/imu every 0.5 s. Dark, dim-red theme ("night") by default to keep the
+  observer's dark adaptation; "day" switches to a neutral dark-grey theme.
 -->
 <html lang="en">
 <head>
@@ -54,106 +88,160 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>roboscope telescope interface</title>
 <style>
-  :root { --bg:#000; --panel:#120000; --fg:#c33; --dim:#722; --line:#300; --accent:#f44; }
-  body.day { --bg:#1b1d21; --panel:#25282d; --fg:#e6e6e6; --dim:#9aa0a6; --line:#3a3e44; --accent:#7fb2ff; }
+  :root { --bg:#000; --panel:#120000; --fg:#c33; --dim:#722; --line:#300; --accent:#f44; --ok:#c33; }
+  body.day { --bg:#1b1d21; --panel:#25282d; --fg:#e6e6e6; --dim:#9aa0a6; --line:#3a3e44; --accent:#ff8a65; --ok:#7fd99a; }
   * { box-sizing:border-box; }
-  body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.4 system-ui, sans-serif; }
-  main { display:grid; grid-template-columns:minmax(0,1fr) 300px; gap:12px; padding:12px; }
-  @media (max-width:900px) { main { grid-template-columns:1fr; } }
-  .view { background:#000; border:1px solid var(--line); display:flex; align-items:center; justify-content:center; min-height:300px; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:13px/1.35 system-ui, sans-serif; }
+  /* Header: name, status chips, theme. */
+  header { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:5px 10px; border-bottom:1px solid var(--line); }
+  header b { font-size:14px; margin-right:6px; }
+  .chip { border:1px solid var(--line); border-radius:10px; padding:1px 8px; color:var(--dim); white-space:nowrap; }
+  .chip.ok { color:var(--ok); } .chip.bad { color:var(--accent); border-color:var(--accent); }
+  header .spacer { flex:1; }
+  /* Top band: mount, IMU, messages side by side. */
+  .band { display:flex; gap:10px; flex-wrap:wrap; padding:10px 10px 0; align-items:stretch; }
+  .band > section { flex:0 0 auto; }
+  .band > #messages { flex:1 1 260px; }
+  /* Below: the image (sized by fitView() to fill the window) and the camera column. */
+  main { display:flex; gap:10px; padding:10px; align-items:flex-start; justify-content:center; }
+  .view { background:#000; border:1px solid var(--line); flex:0 1 auto; min-width:0; }
   .view canvas { width:100%; height:auto; display:block; }
   body:not(.day):not(.color) .view canvas { filter: sepia(1) saturate(6) hue-rotate(-50deg) brightness(.8); }
   body.day:not(.color) .view canvas { filter: grayscale(1); }
-  aside { display:flex; flex-direction:column; gap:12px; }
-  section { background:var(--panel); border:1px solid var(--line); padding:10px; }
-  h2 { font-size:12px; text-transform:uppercase; letter-spacing:.08em; color:var(--dim); margin:0 0 8px; }
-  label { display:grid; grid-template-columns:110px 1fr; align-items:center; gap:6px; margin:4px 0; }
-  input, select, button { background:var(--bg); color:var(--fg); border:1px solid var(--line); padding:4px 6px; font:inherit; }
+  aside { flex:0 0 300px; display:flex; flex-direction:column; gap:8px; }
+  @media (max-width:900px) { main { flex-direction:column; } .view, aside { width:100% !important; flex:none; } }
+  section, details { background:var(--panel); border:1px solid var(--line); padding:7px 10px; }
+  h2, summary { font-size:11px; text-transform:uppercase; letter-spacing:.08em; color:var(--dim); margin:0 0 6px; }
+  h2 { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+  h2 a, h2 button { text-transform:none; letter-spacing:0; }
+  summary { cursor:pointer; margin:0; } details[open] summary { margin-bottom:6px; }
+  summary span { text-transform:none; letter-spacing:0; }
+  /* Form rows: label | control (| control). */
+  .f { display:grid; grid-template-columns:80px 1fr; align-items:center; gap:6px; margin:3px 0; }
+  .f.slide { grid-template-columns:80px 64px 1fr; }
+  .f > span:first-child { color:var(--dim); }
+  .toggles { display:flex; gap:10px; flex-wrap:wrap; margin:6px 0 0; color:var(--dim); }
+  .toggles label { display:flex; align-items:center; gap:4px; }
+  input, select, button { background:var(--bg); color:var(--fg); border:1px solid var(--line); padding:3px 6px; font:inherit; min-width:0; }
   input[type=range] { padding:0; accent-color:var(--accent); }
-  button { cursor:pointer; } button:hover { border-color:var(--accent); }
+  input[type=checkbox] { accent-color:var(--accent); }
+  button { cursor:pointer; } button:hover { border-color:var(--accent); } button:disabled { opacity:.5; cursor:default; }
+  .small { font-size:11px; padding:1px 6px; }
   .row { display:flex; gap:6px; flex-wrap:wrap; }
-  dl { display:grid; grid-template-columns:auto 1fr; gap:2px 10px; margin:0; font-variant-numeric:tabular-nums; }
+  .row > * { flex:1; } .row a button { width:100%; }
+  dl { display:grid; grid-template-columns:auto 1fr; gap:1px 10px; margin:0; font-variant-numeric:tabular-nums; }
   dt { color:var(--dim); } dd { margin:0; text-align:right; }
-  .err { color:var(--accent); white-space:pre-wrap; }
+  .err { color:var(--accent); white-space:pre-wrap; } .err:empty { display:none; }
   a { color:var(--fg); }
-  .pad { display:grid; grid-template-columns:repeat(3, 56px); grid-template-rows:repeat(3, 44px); gap:4px; justify-content:center; margin:6px 0; }
-  .pad button { font-size:18px; touch-action:none; user-select:none; -webkit-user-select:none; }
+  /* Mount: pad | position | speed, in one row. */
+  .mount { display:flex; gap:14px; align-items:center; }
+  .pad { display:grid; grid-template-columns:repeat(3, 38px); grid-template-rows:repeat(3, 32px); gap:3px; }
+  .pad button { font-size:15px; padding:0; touch-action:none; user-select:none; -webkit-user-select:none; }
   .pad button.held { background:var(--line); border-color:var(--accent); }
   #m_stop { color:var(--accent); font-weight:bold; }
+  .pos { grid-template-columns:auto auto; gap:0 8px; }
+  .pos dd { font-size:20px; text-align:right; }
+  .speed { display:flex; flex-direction:column; gap:4px; width:170px; }
+  .speed .f { grid-template-columns:30px 1fr; margin:0; }
+  #m_status { margin-top:4px; }
+  #imu_box dl { min-width:190px; }
 </style>
 </head>
 <body>
-<main>
-  <div class="view"><canvas id="screen" width="640" height="480"></canvas></div>
-  <aside>
-    <section id="mount" hidden>
-      <h2>Mount</h2>
-      <div class="pad">
+<header>
+  <b>roboscope</b>
+  <span id="chip_cam" class="chip">camera …</span>
+  <span id="chip_mount" class="chip" hidden>mount …</span>
+  <span class="spacer"></span>
+  <button id="theme" class="small" type="button">day</button>
+</header>
+<div class="band" id="band">
+  <section id="mount" hidden>
+    <h2>Mount <button id="m_cal" class="small" type="button">Calibrate encoders</button></h2>
+    <div class="mount">
+      <div class="pad" title="hold to move (or the arrow keys); ■, Space or Esc stops">
         <span></span><button data-axis="alt" data-dir="1" title="Alt + (↑ key)">▲</button><span></span>
         <button data-axis="az" data-dir="-1" title="Az − (← key)">◀</button>
         <button id="m_stop" title="stop both axes (Space or Esc)">■</button>
         <button data-axis="az" data-dir="1" title="Az + (→ key)">▶</button>
         <span></span><button data-axis="alt" data-dir="-1" title="Alt − (↓ key)">▼</button><span></span>
       </div>
-      <label>Speed °/s <input id="m_speed" type="number" min="0.001" step="any"></label>
-      <label>&nbsp;<select id="m_preset">
-        <option value="">preset (handbox speed)…</option><option value="max">max (both axes)</option>
-        <option value="1.5">8: 1.5</option><option value="1">7: 1</option><option value="0.5">6: 0.5</option>
-        <option value="0.27">5: 0.27 (64×)</option><option value="0.067">4: 0.067 (16×)</option>
-        <option value="0.033">3: 0.033 (8×)</option><option value="0.008">2: 0.008 (2×)</option>
-        <option value="0.004">1: 0.004 (1× sidereal)</option></select></label>
-      <dl id="m_status"></dl>
-      <div class="row" style="margin-top:6px"><button id="m_cal" type="button">Calibrate encoders</button></div>
-      <div id="m_set_error" class="err"></div>
-      <div id="m_error" class="err"></div>
-    </section>
+      <dl class="pos"><dt>az °</dt><dd id="m_az">–</dd><dt>alt °</dt><dd id="m_alt">–</dd></dl>
+      <div class="speed">
+        <div class="f"><span>°/s</span><input id="m_speed" type="number" min="0.001" step="any"></div>
+        <select id="m_preset">
+          <option value="">speed preset (handbox)…</option><option value="max">max (both axes)</option>
+          <option value="1.5">8: 1.5</option><option value="1">7: 1</option><option value="0.5">6: 0.5</option>
+          <option value="0.27">5: 0.27 (64×)</option><option value="0.067">4: 0.067 (16×)</option>
+          <option value="0.033">3: 0.033 (8×)</option><option value="0.008">2: 0.008 (2×)</option>
+          <option value="0.004">1: 0.004 (1× sidereal)</option></select>
+      </div>
+    </div>
+    <dl id="m_status"></dl>
+  </section>
+  <section id="imu_box" hidden>
+    <h2>Tube IMU <span><button id="imu_zero" class="small" type="button"
+      title="make the current tilt the reference for 'tilt change'">zero</button>
+      <a id="imu_link" class="small" href="/imu">plots →</a></span></h2>
+    <dl id="imu_status"></dl>
+  </section>
+  <section id="messages" hidden>
+    <h2>Messages <button id="msg_clear" class="small" type="button"
+      title="Clear refused commands, rejected settings, browser errors and the mount's events so far. Current conditions (camera error, mount error, calibration hint, OS reminder) stay until they end.">Clear</button></h2>
+    <div id="m_set_error" class="err"></div>
+    <div id="m_error" class="err"></div>
+    <div id="set_error" class="err"></div>
+    <div id="error" class="err"></div>
+    <div id="client_error" class="err"></div>
+    <div id="upgrade_warn" class="err"></div>
+  </section>
+</div>
+<main id="main">
+  <div class="view" id="viewbox"><canvas id="screen" width="640" height="480"></canvas></div>
+  <aside>
     <section>
-      <h2>Exposure</h2>
-      <label>Mode <select id="mode"><option value="binned">binned 1296×972</option><option value="full">full 2592×1944</option></select></label>
-      <label>Exposure ms <input id="exposure_ms" type="number" min="0.01" max="10000" step="any"></label>
-      <label>&nbsp;<input id="exposure_log" type="range" min="-2" max="4" step="0.05" title="log scale, 0.01 ms – 10 s"></label>
-      <label>Gain <input id="gain" type="number" min="1" max="64" step="0.1"></label>
-      <label>&nbsp;<input id="gain_log" type="range" min="0" max="6" step="0.05" list="gain_ticks" title="log scale, 1 – 64×. Analogue (real) gain ends at about 12× (tick); above it the sensor only multiplies, so use a longer exposure instead."></label>
+      <h2>Camera</h2>
+      <div class="f slide"><span>Exposure ms</span><input id="exposure_ms" type="number" min="0.01" max="10000" step="any">
+        <input id="exposure_log" type="range" min="-2" max="4" step="0.05" title="log scale, 0.01 ms – 10 s"></div>
+      <div class="f slide"><span>Gain</span><input id="gain" type="number" min="1" max="64" step="0.1">
+        <input id="gain_log" type="range" min="0" max="6" step="0.05" list="gain_ticks" title="log scale, 1 – 64×. Analogue (real) gain ends at about 12× (tick); above it the sensor only multiplies, so use a longer exposure instead."></div>
       <datalist id="gain_ticks"><option value="3.585"></option></datalist>
+      <div class="f"><span>Mode</span><select id="mode"><option value="binned">binned 1296×972</option><option value="full">full 2592×1944</option></select></div>
     </section>
     <section>
-      <h2>Display</h2>
-      <label>View <select id="view"><option value="fast">fast (colour JPEG)</option><option value="raw">raw (linear)</option></select></label>
-      <label>Fast fps <input id="fast_fps" type="number" min="1" max="30" step="1"></label>
-      <label>True colour <input id="color" type="checkbox"></label>
-      <label>Flip <span><input id="flip_x" type="checkbox"> horizontal <input id="flip_y" type="checkbox"> vertical</span></label>
-      <label>Lens shading <select id="lens_shading" title="fast view: the ISP's lens-shading tables. Measured corrects the fixed colour shading measured through the telescope (green centre, magenta edges); flat corrects nothing; stock is tuned for the camera module's own lens. A change reopens the camera (~1.5 s)."><option value="measured">measured (telescope)</option><option value="flat">flat (no correction)</option><option value="stock">stock (module lens)</option></select></label>
-      <label>Stretch <select id="stretch"><option value="auto">auto</option><option value="manual">manual</option></select></label>
-      <label>Black <input id="black" type="number" step="any"></label>
-      <label>White <input id="white" type="number" step="any"></label>
-      <label>Crosshair <input id="crosshair" type="checkbox"></label>
-      <label>Preview size <select id="preview_size"><option value="full">full</option><option value="half">half</option><option value="quarter">quarter</option></select></label>
-      <label>Preview fps <input id="preview_fps" type="number" min="0.1" max="30" step="0.5"> <span id="fps_max"></span></label>
-      <label>Theme <button id="theme" type="button">day</button></label>
-      <a id="imu_link" href="/imu" hidden>Tube IMU page →</a>
+      <h2>Image</h2>
+      <div class="f"><span>View</span><select id="view"><option value="fast">fast (colour JPEG)</option><option value="raw">raw (linear)</option></select></div>
+      <div class="f" data-for="fast"><span>Fast fps</span><input id="fast_fps" type="number" min="1" max="30" step="1"></div>
+      <div class="f" data-for="fast"><span>Lens shading</span><select id="lens_shading" title="fast view: the ISP's lens-shading tables. Measured corrects the fixed colour shading measured through the telescope (green centre, magenta edges); flat corrects nothing; stock is tuned for the camera module's own lens. A change reopens the camera (~1.5 s)."><option value="measured">measured (telescope)</option><option value="flat">flat (no correction)</option><option value="stock">stock (module lens)</option></select></div>
+      <div class="f" data-for="raw"><span>Stretch</span><select id="stretch"><option value="auto">auto</option><option value="manual">manual</option></select></div>
+      <div class="f slide" data-for="raw"><span>Black / white</span><input id="black" type="number" step="any"><input id="white" type="number" step="any"></div>
+      <div class="f slide" data-for="raw"><span>Size / fps</span><select id="preview_size"><option value="full">full</option><option value="half">half</option><option value="quarter">quarter</option></select>
+        <span><input id="preview_fps" type="number" min="0.1" max="30" step="0.5" style="width:56px"> <span id="fps_max" style="color:var(--dim)"></span></span></div>
+      <div class="toggles">
+        <label><input id="crosshair" type="checkbox"> crosshair</label>
+        <label title="this browser only"><input id="color" type="checkbox"> true colour</label>
+        <label title="this browser only"><input id="flip_x" type="checkbox"> flip H</label>
+        <label title="this browser only"><input id="flip_y" type="checkbox"> flip V</label>
+      </div>
     </section>
     <section>
-      <h2>Actions</h2>
+      <h2>Tools</h2>
       <div class="row">
         <button id="locate" type="button">Locate star</button>
         <a href="/snapshot.jpg" download="snapshot.jpg"><button type="button">Snapshot</button></a>
         <a href="/api/frame.npy"><button type="button">Raw .npy</button></a>
       </div>
-      <dl id="fix" style="margin-top:8px"></dl>
+      <dl id="fix" style="margin-top:6px"></dl>
     </section>
-    <section>
-      <h2>Status</h2>
+    <details id="status_box">
+      <summary>Status <span id="status_sum"></span></summary>
       <dl id="status"></dl>
-      <div id="set_error" class="err"></div>
-      <div id="error" class="err"></div>
-      <div id="client_error" class="err"></div>
-      <div id="upgrade_warn" class="err"></div>
       <div id="os_upgrade" hidden>
         <div class="row" style="margin-top:6px"><button id="os_upgrade_btn" type="button"
           title="apt update + unattended-upgrade on each Pi, in the background; no reboot">Upgrade OS (both Pis)</button></div>
         <pre id="os_upgrade_log" style="white-space:pre-wrap; font-size:11px; margin:4px 0 0"></pre>
       </div>
-    </section>
+    </details>
   </aside>
 </main>
 <script>
@@ -178,9 +266,8 @@ function show(s) {
   if (document.activeElement !== $("exposure_log")) $("exposure_log").value = Math.log10(s.exposure_ms);
   if (document.activeElement !== $("gain_log")) $("gain_log").value = Math.log2(s.gain);
   settings = s;
-  const fast = s.view === "fast";      // grey out what doesn't apply to this view
-  for (const k of ["stretch","black","white","preview_size","preview_fps"]) $(k).disabled = fast;
-  $("fast_fps").disabled = $("lens_shading").disabled = !fast;
+  // Show only the Image rows for the current view (data-for="fast" / "raw").
+  for (const row of document.querySelectorAll("[data-for]")) row.hidden = row.dataset.for !== s.view;
 }
 async function send(changes) {
   const r = await fetch("/api/settings", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(changes)});
@@ -346,6 +433,10 @@ async function poll() {
     $("fps_max").textContent = cap ? `max ${cap}` : "";
     $("preview_fps").max = cap || 30;
     const f = s.frame || {};
+    const camErr = s.last_error || "";
+    $("chip_cam").textContent = `camera ${s.info.model}` + (camErr ? " · error" : ` · ${fmt(s.fps, 1)} fps`) + (s.idle ? " · idle" : "");
+    $("chip_cam").className = "chip " + (camErr ? "bad" : "ok");
+    $("status_sum").textContent = `· ${fmt(s.fps, 1)} fps · ${s.temperature_c != null ? fmt(s.temperature_c, 0) + " °C" : ""}`;
     list($("status"), {camera: s.info.model, view: s.settings.view, "capture fps": s.fps, idle: String(s.idle),
       frame: f.seq, "frame kind": f.kind, "JPEG KB": f.jpeg_bytes != null ? f.jpeg_bytes / 1024 : null,
       "shown age s": frameInfo ? frameInfo.age : null,
@@ -353,13 +444,13 @@ async function poll() {
       background: f.background, noise: f.noise, max: f.max,
       "saturated %": f.saturated_fraction != null ? 100 * f.saturated_fraction : null,
       "CPU °C": s.temperature_c});
-    $("error").textContent = s.last_error || "";
+    $("error").textContent = camErr ? "camera: " + camErr : "";
     const old = Object.entries(s.os_upgrade_days || {})        // OS-upgrade reminder
       .filter(([, d]) => d == null || d > s.os_upgrade_warn_days)
       .map(([h, d]) => d == null ? `${h}: no OS upgrade recorded` : `${h}: ${Math.round(d)} days since the last OS upgrade`);
-    $("upgrade_warn").textContent = old.length ? old.join("; ") + ". Upgrade with the button below or scripts/upgrade_pis.sh." : "";
-    $("imu_link").hidden = !s.imu;
-    if (s.mount !== mountOn) { mountOn = !!s.mount; $("mount").hidden = !mountOn; pollMount(); }
+    $("upgrade_warn").textContent = old.length ? old.join("; ") + ". Upgrade with Upgrade OS under Status, or scripts/upgrade_pis.sh." : "";
+    if ($("imu_box").hidden === !!s.imu) { $("imu_box").hidden = !s.imu; fitView(); }
+    if (s.mount !== mountOn) { mountOn = !!s.mount; $("mount").hidden = $("chip_mount").hidden = !mountOn; pollMount(); }
   } catch (e) { $("error").textContent = "status: " + e; }
 }
 poll(); setInterval(poll, 2000);
@@ -475,20 +566,41 @@ $("m_cal").addEventListener("click", async () => {
   catch (e) { $("m_set_error").textContent = "calibrate: " + e.message; }
   finally { $("m_cal").disabled = false; }
 });
+// Messages box: every error and event line on the page lives in #messages, which is
+// shown only while one of them has text (watched with a MutationObserver, so each
+// writer just sets its own line). Clear empties the page-side lines (refused command,
+// rejected setting, browser error) and hides the mount's firmware events so far
+// (POST /api/mount/clear_events; later events still show). Current conditions (camera
+// capture error, mount error, calibration hint, OS reminder) are rewritten by the next
+// poll and stay until they end.
+const msgLines = [...document.querySelectorAll("#messages .err")];
+const showMessages = () => { $("messages").hidden = msgLines.every(el => !el.textContent); };
+new MutationObserver(showMessages).observe($("messages"), {childList: true, characterData: true, subtree: true});
+$("msg_clear").addEventListener("click", async () => {
+  for (const id of ["m_set_error", "set_error", "client_error"]) $(id).textContent = "";
+  if (!mountOn) return;
+  try { showMount(await mpost("/api/mount/clear_events")); }
+  catch (e) { $("m_set_error").textContent = "clear: " + e.message; }
+});
 function showMount(m) {
   mountMax = m.max_speed_dps;
   if (!$("m_speed").value) $("m_speed").value = m.default_speed_dps;
   const d = m.degrees || {}, v = m.speed_dps || {};
-  list($("m_status"), {
-    "az °": d.az != null ? d.az.toFixed(3) : "–", "alt °": d.alt != null ? d.alt.toFixed(3) : "–",
-    "moving °/s": `az ${fmt(v.az, 3)}, alt ${fmt(v.alt, 3)}`,
-    "max °/s": mountMax ? `az ${mountMax.az}, alt ${mountMax.alt}` : "–",
-    calibrated: m.calibrated == null ? "–" : String(m.calibrated), busy: m.busy || "no",
-    goto: gotoText(m.goto, m.goto_window),
-  });
+  $("m_az").textContent = d.az != null ? d.az.toFixed(3) : "–";
+  $("m_alt").textContent = d.alt != null ? d.alt.toFixed(3) : "–";
+  if (mountMax) $("m_speed").title = `max az ${mountMax.az}, alt ${mountMax.alt} °/s (the server clamps to it)`;
+  const st = {};                                  // only what's worth a line right now
+  if (v.az || v.alt) st["moving °/s"] = `az ${fmt(v.az, 3)}, alt ${fmt(v.alt, 3)}`;
+  if (m.goto && m.goto.state !== "idle") st.goto = gotoText(m.goto, m.goto_window);
+  list($("m_status"), st);
+  // Header chip: one word for the mount's state.
+  const [word, bad] = !m.connected ? ["not connected", true] : m.error ? ["fault", true]
+    : m.busy ? [m.busy + "…", false] : m.calibrated === false ? ["not calibrated", true] : ["ready", false];
+  $("chip_mount").textContent = "mount " + word;
+  $("chip_mount").className = "chip " + (bad ? "bad" : "ok");
   const hint = m.calibrated === false
-    ? "encoders not calibrated: click Calibrate encoders (needed after every mount power-up; moves are refused until then)" : "";
-  $("m_error").textContent = [hint, m.error, ...(m.events || [])].filter(Boolean).join("\n");
+    ? "mount: encoders not calibrated. Click Calibrate encoders (needed after every mount power-up; moves are refused until then)." : "";
+  $("m_error").textContent = [hint, m.error && "mount: " + m.error, ...(m.events || [])].filter(Boolean).join("\n");
 }
 function gotoText(g, w) {
   if (!g || g.state === "idle") return "–";
@@ -497,10 +609,69 @@ function gotoText(g, w) {
   const a = w && w.anchor ? `; window ±${w.limit_deg}° around az ${w.anchor.az.toFixed(2)}, alt ${w.anchor.alt.toFixed(2)}` : "";
   return `${g.state}${ph}${t}${g.message ? ": " + g.message : ""}${a}`;
 }
+// ---- Tube IMU readout (top band; shown when status.imu) ----
+// Polls /api/imu (passive, new samples only) every 0.5 s and keeps the last ~10 s.
+// Board frame, uncalibrated. Lines: tilt change = angle between the gravity vector now
+// (mean of the last 0.5 s) and the reference (set by "zero", or the first reading), in
+// arcmin; rotation = gyro magnitude minus the 10 s mean (a rough bias), °/s; last bump =
+// when that rate last exceeded IMU_BUMP_DPS and its peak (bumps can shift the pointing
+// with no encoder change: hardware_findings.md, 2026-12-03); |a| = gravity magnitude.
+const IMU_BUMP_DPS = 4;
+let imuSeq = null, imuRows = [], imuCols = null, imuRef = null, imuBump = null;
+async function pollImu() {
+  if ($("imu_box").hidden) return;
+  try {
+    const j = await (await fetch("/api/imu?passive=1" + (imuSeq != null ? `&after=${imuSeq}` : ""))).json();
+    if (!j.available) { list($("imu_status"), {error: j.error || "unavailable"}); return; }
+    imuCols = Object.fromEntries(j.columns.map((n, i) => [n, i]));
+    const c = imuCols, rows = j.samples || [];
+    if (rows.length) imuSeq = rows[rows.length - 1][c.seq];
+    imuRows = imuRows.concat(rows).slice(-200);
+    if (imuRows.length < 10) return;
+    const mean = (rs, k) => rs.reduce((t, r) => t + r[c[k]], 0) / rs.length;
+    const G = ["gx", "gy", "gz"], A = ["ax", "ay", "az"];
+    const bias = G.map(k => mean(imuRows, k));
+    const rate = r => Math.hypot(...G.map((k, i) => r[c[k]] - bias[i]));
+    for (const r of rows) {
+      const w = rate(r);
+      if (w > IMU_BUMP_DPS) {
+        const recent = imuBump && Date.now() - imuBump.t < 1000;
+        imuBump = {t: Date.now(), peak: recent ? Math.max(imuBump.peak, w) : w};
+      }
+    }
+    const a = A.map(k => mean(imuRows.slice(-10), k));
+    if (!imuRef) imuRef = a;
+    const dot = a.reduce((t, v, i) => t + v * imuRef[i], 0) / (Math.hypot(...a) * Math.hypot(...imuRef));
+    const tilt = Math.acos(Math.min(1, Math.max(-1, dot))) * 180 / Math.PI * 60;
+    list($("imu_status"), {
+      "tilt change ′": tilt.toFixed(1),
+      "rotation °/s": rate(imuRows[imuRows.length - 1]).toFixed(2),
+      "last bump": imuBump ? `${Math.round((Date.now() - imuBump.t) / 1000)} s ago, ${imuBump.peak.toFixed(1)} °/s` : "–",
+      "|a| g": Math.hypot(...a).toFixed(3),
+    });
+  } catch (e) { list($("imu_status"), {error: String(e)}); }
+}
+setInterval(pollImu, 500);
+$("imu_zero").addEventListener("click", () => { imuRef = null; imuBump = null; pollImu(); });
+
+// ---- Image size: as large as fits below the top band, beside the camera column ----
+// Frames are 4:3 in both views. Re-run on window resize and whenever the band (mount,
+// IMU, messages) changes height. Narrow windows (≤ 900 px) stack instead (CSS).
+function fitView() {
+  const v = $("viewbox");
+  if (innerWidth <= 900) { v.style.width = ""; return; }
+  const availW = $("main").clientWidth - 300 - 30;           // aside 300 + gap + padding
+  const availH = innerHeight - $("main").offsetTop - 22;     // main padding + border
+  v.style.width = Math.max(320, Math.min(availW, availH * 4 / 3)) + "px";
+}
+addEventListener("resize", fitView);
+new ResizeObserver(fitView).observe($("band"));
+fitView();
+
 async function pollMount() {
   if (!mountOn) return;
   try { showMount(await (await fetch("/api/mount")).json()); }
-  catch (e) { $("m_error").textContent = "mount status: " + e; }
+  catch (e) { $("m_error").textContent = "mount status: " + e; $("chip_mount").textContent = "mount ?"; $("chip_mount").className = "chip bad"; }
 }
 setInterval(pollMount, 500);
 </script>

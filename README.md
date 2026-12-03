@@ -70,10 +70,13 @@ The telescope interface (camera live view and settings, mount steering and gotos
 status and OS upgrades) in the browser, through an SSH tunnel to the camera hub
 on the host Pi (3B+), which gets frames from the camera Zero over USB. Its Mount panel
 steers the telescope: hold ▲▼◀▶ (or the arrow keys) to move, release to stop. The
-tube IMU's live plots are at `/imu` on the same address (e.g.
-http://127.0.0.1:47623/imu):
+tube IMU's live plots are at `/imu` on the same address. Both scripts share the page
+on the LAN by default and open it at this machine's LAN address (e.g.
+http://192.168.0.50:47623/ and .../imu), which also works from other computers; there
+is no login, so anyone on the LAN can steer the mount while it runs. `--private` keeps
+it on this machine (http://127.0.0.1:47623/):
 ```sh
-uv run python scripts/camera_view.py            # http://127.0.0.1:47623/
+uv run python scripts/camera_view.py            # opens http://<this machine's LAN IP>:47623/
 uv run python scripts/camera_view.py --synthetic  # simulated camera, mount and IMU, no Pi needed
 scripts/camera_view_via_host.sh                  # same, plain ssh, shared: opens http://<this machine's LAN IP>:47623/
 scripts/deploy_camera_pi.sh <Zero IP>            # push Zero config + camera server
@@ -223,8 +226,8 @@ steered, and the page's Stop cancels them.
   - Clients use the hub: `CameraClient` (`client.py`), whose `locate()` is
     `AlignmentSession`'s star finder (`connect()`: direct on the 3B+, SSH tunnel to
     `roboscope.local` elsewhere), and `scripts/camera_view.py` /
-    `camera_view_via_host.sh` for the browser. The latter shares its tunnel on the LAN
-    by default, telescope interface and `/imu` alike (no login, so anyone on the LAN can also
+    `camera_view_via_host.sh` for the browser. Both share their tunnel on the LAN
+    by default and open the LAN URL, telescope interface and `/imu` alike (no login, so anyone on the LAN can also
     steer the mount; `--private` turns that off). No viewer depends on the Zero's
     slow Wi-Fi.
   - The same files deploy to the Pi as package `roboscope_camera`, so they use relative
@@ -311,7 +314,8 @@ steered, and the page's Stop cancels them.
     Resolved: the boot-time resync was the cause.
   - `wiring_hbx_uno.md`: Uno ↔ HBX motor-bus wiring.
   - `wiring_imu_zero.md`: MinIMU-9 v3 ↔ camera Zero I2C wiring, with Pololu's board
-    schematic (`minimu-9-v3-schematic-diagram.pdf`).
+    schematic (`minimu-9-v3-schematic-diagram.pdf`) and ST's datasheets for its two
+    chips (`LSM303D-datasheet.pdf`, `L3GD20H-datasheet.pdf`).
   - `camera_pi_state.md`: the camera Pi as found before its 2026-11-25 reinstall.
   - `hardware_plan_motor_controller.md`, `hardware_plan_alignment_camera.md`: hardware
     plans and shopping lists.

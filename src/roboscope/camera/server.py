@@ -92,6 +92,8 @@ Details:
                                  move for MountJog.HOLD_S more; repeat while held
       POST /api/mount/stop       {"axis": optional}: stop now
       POST /api/mount/calibrate  encoder LED calibration (~9 s, motors turn slightly)
+      POST /api/mount/clear_events  hide the firmware events so far from /api/mount's
+                                 "events" (the page's Clear messages) → mount status
       POST /api/mount/goto       {"az": deg, "alt": deg} (mount degrees): start a goto
                                  in the background → mount status; poll GET
                                  /api/mount's "goto" for the outcome. 400 if outside
@@ -786,6 +788,8 @@ def _make_handler(srv: CameraServer):
                     self._json(m.stop(body.get("axis")))
                 elif path == "/api/mount/calibrate" and m is not None:
                     self._json(m.calibrate())
+                elif path == "/api/mount/clear_events" and m is not None:
+                    self._json(m.clear_events())
                 elif path == "/api/mount/goto" and m is not None:
                     self._json(m.goto(float(body["az"]), float(body["alt"])))
                 elif path == "/api/os_upgrade":

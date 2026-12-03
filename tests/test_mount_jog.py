@@ -13,6 +13,8 @@ Details:
       - the camera server: /api/status says whether there is a mount, /api/mount*
         work with one (400 for bad input, 409 for refusals) and 404 without;
       - the hub waits for its upstream camera before opening the mount.
+      - clear_events (the page's Clear messages): old firmware events hidden, later
+        ones shown, the controller's own list untouched.
 """
 
 import json
@@ -166,3 +168,24 @@ def test_hub_waits_for_upstream_before_opening_mount():
     src = Booting()
     wait_for_upstream(src, retry_s=0)
     assert src.calls == 3
+
+
+def test_clear_events_hides_old_events_only():
+    """clear_events() hides events so far (status and POST /api/mount/clear_events), shows
+    later ones, leaves MotorController.events intact, and a reconnect shows its own."""
+    j, sim = make_jog()
+    srv = CameraServer(SyntheticSource(), "127.0.0.1", 0, mount=j).start()
+    base = f"http://127.0.0.1:{srv.address[1]}"
+    try:
+        mc = j.mc
+        mc.events.append("EVT uncommanded alt delta=-1 pwm=255 stop sent")
+        assert j.status()["events"] == ["EVT uncommanded alt delta=-1 pwm=255 stop sent"]
+        code, s = _post(base + "/api/mount/clear_events", {})
+        assert code == 200 and s["events"] == []
+        assert len(mc.events) == 1                        # the controller's list is kept
+        mc.events.append("EVT link alt down")
+        assert j.status()["events"] == ["EVT link alt down"]
+        j._events_cleared = (object(), 5)                 # as after a reconnect: new mc
+        assert j.status()["events"] == mc.events[-3:]
+    finally:
+        srv.stop()
