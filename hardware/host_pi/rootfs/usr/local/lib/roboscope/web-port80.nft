@@ -1,0 +1,15 @@
+#!/usr/sbin/nft -f
+# Redirect TCP port 80 to the camera hub (port 47623), so the telescope interface is at
+# http://roboscope.local/ (or http://<the Pi's address>/) with no port in the URL.
+# Loaded at boot by roboscope-web-port80.service. The hub is a user service and may not
+# bind port 80 itself, so this NAT redirect stands in. It only applies to connections
+# arriving from the network (prerouting); on the Pi itself use port 47623. IPv4 only:
+# the hub listens on IPv4 (0.0.0.0), so browsers that try IPv6 first fall back to IPv4.
+# Deployed from the roboscope repo (hardware/host_pi/rootfs); edit it there, not on the Pi.
+destroy table ip roboscope_web
+table ip roboscope_web {
+    chain prerouting {
+        type nat hook prerouting priority dstnat; policy accept;
+        tcp dport 80 redirect to :47623
+    }
+}

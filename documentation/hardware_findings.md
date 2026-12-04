@@ -1655,3 +1655,62 @@ messages:
     same sky, fast view, corner/centre colour ratios went from up to 5% off (bottom
     corners greenish) to within 1–2% (rough: JPEGs near white). Recorded in
     hardware_calibration.json (cameras.narrow.colour_shading_*).
+
+## 2026-12-04: 12 V battery to 5 V converter for the Pis (Tekivi SJ-LED-DC-DC)
+- Purpose: run the 3B+ (and the Zero and Uno it powers over USB) from the mount's 12 V
+  battery, with a short cable to the 3B+.
+- Identification (user's photos): back silkscreen "TEKIVI SJ-LED-DC-DC"; no maker
+  datasheet found online. The board is a common LM2596 module with a 3-digit
+  voltmeter and a select button: chip marked "LM2596S-ADJ P+" (National logo,
+  code JM35RP), 47 µH inductor ("470"), 100 µF 50 V input and 220 µF 35 V output caps (as read from the photos),
+  one 3296 trim pot (voltage only, no current-limit pot), screw terminals IN/OUT. It is
+  a voltage regulator, not a constant-current LED driver, despite the name. The
+  chip's authenticity isn't checked (copies of this chip are common).
+- Chip limits, from TI's datasheet SNVS124G (March 2023) [1]:
+  - rated 3 A output load current; input 4.5–40 V, 45 V absolute max (§1, §7.1, §7.3);
+  - switch current limit 3.6 / 4.5 / 6.9 A min/typ/max at 25 °C (peak; 3.4–7.5 A over temperature; §7.9);
+  - 150 kHz switching; thermal shutdown and current-limit protection (§1, §7.9);
+  - efficiency 80% at 12 V in, 5 V out, 3 A (5 V fixed version, §7.6);
+  - switch saturation 1.16 V typ, 1.5 V max at 3 A, so input must stay well above the
+    output (§7.9);
+  - thermal: the TO-263's copper is its heat sink; RθJA 50 °C/W with 0.5 in² of copper,
+    30 with 2.5 in², 20 with 3 + 16 in² (§7.4). At 2 A, 12 V in, 5 V out on 9 in² of
+    2-oz copper the junction runs ~47 °C above ambient (Figure 9-19, p. 34); "when load
+    currents higher than 2 A are used, double-sided or multilayer PCB with large copper
+    areas or airflow can be required" (§9.4.3).
+- Assessment: this module's board is about 1.5 in², far less copper than TI's test
+  board, so treat it as good for about 2 A continuous in still air, less in a closed
+  box; 3 A only briefly or with airflow/heatsinking. At 2 A out (≈10.5 W) it draws about
+  1.1 A from the battery at 80% efficiency.
+- Open: the system's actual 5 V current (read from the bench supply with the camera
+  streaming); the output voltage to set (5.25 V hoped for with the short cable; check
+  `vcgencmd get_throttled` under load); behaviour when the mount's motors pull the
+  shared battery down.
+- References:
+  1. Texas Instruments, *LM2596 SIMPLE SWITCHER® Power Converter 150-kHz 3-A Step-Down
+     Voltage Regulator*, SNVS124G, revised March 2023. Local:
+     documentation/LM2596-datasheet.pdf; https://www.ti.com/lit/ds/symlink/lm2596.pdf
+- **First load test on the converter** (09:37–10:01, LM2596 module fed from the bench
+  12 V supply, output set to 5.5 V, the old long cable to the 3B+; the Zero and the Uno
+  powered from the 3B+ as before):
+  - A first try at 5.25 V was invalid: a charge-only cable left the Zero without its
+    USB link, and another battery pack was still attached. Then at 5.5 V, with the
+    mount's 12 V battery unplugged by mistake, the motor bus gave dozens of `garbage`
+    and `link down/up` events and false glitch/uncommanded/bump notes. The garbage
+    also made the firmware read the encoders as calibrated, so a goto Claude sent as a
+    probe started (09:51:19) and was stopped after 6 s; with the mount unpowered
+    nothing moved. Lesson: a status that says "calibrated" after garbage isn't proof.
+  - Clean run (mount powered again; hub restarted, so positions zeroed; CAL 189/169),
+    3B+ power flags logged every second:
+    - idle 60 s, then the camera's fast stream (28–29 fps): no flags on either Pi;
+    - five ±1° gotos during the stream: all done within 0.006°, no events;
+    - stream plus all four 3B+ cores busy for 60 s: **under-voltage on the 3B+**,
+      three episodes 17–60 s in (kernel "Undervoltage detected" 10:00:03–10:00:07 and
+      10:00:33–10:00:49; `throttled` 0xd0005), plus the 60 °C soft temperature limit
+      (55.8 °C read just after). Camera stream unaffected (27.9 fps); the Zero stayed
+      at 0x0 throughout.
+  - So at 5.5 V on the long cable the converter carries normal operation but not a
+    full CPU load on the 3B+, which plate solving will produce. Next: the planned
+    short cable, the converter's voltage under that load, and the bench supply's
+    current at each phase.
+

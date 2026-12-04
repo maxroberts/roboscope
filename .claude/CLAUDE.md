@@ -28,7 +28,8 @@ experimental results are in `documentation/hardware_findings.md`.
 - Host computer: Pi 3B+ `max@roboscope.local` (192.168.0.197, fixed by provision.sh), Pi OS Lite 64-bit
   Trixie, SSH keys only. Config in `hardware/host_pi/`, applied (with the code sync) by
   `scripts/deploy_host_pi.sh`. Uno at `/dev/ttyACM0`, camera Zero at 10.12.194.1 over
-  USB. Power was marginal: the bench supply was raised from 5.25 V to 5.5 V on 2026-11-27,
+  USB. Time: chrony on the 3B+ (pool via its Wi-Fi) serves the Zero over USB; the
+  Zero's timesyncd asks 10.12.194.2 first; fake-hwclock on the 3B+ (no RTC). Power was marginal: the bench supply was raised from 5.25 V to 5.5 V on 2026-11-27,
   with no under-voltage events since (checked 2026-11-30). Still check `vcgencmd
   get_throttled` during Uno or mount work. Planned solver camera: Pi HQ + 16–25 mm lens.
 - Serial link that works: the FTDI FT232R cable (`/dev/cu.usbserial-A9IDYQVP`) into the
@@ -54,6 +55,11 @@ experimental results are in `documentation/hardware_findings.md`.
 - `scripts/deploy_host_pi.sh [--code-only] [host] [camera_host]`: provision the 3B+
   from `hardware/host_pi/` (sudo password prompt), link it to the Zero, sync the repo
   to `~/roboscope` there and `uv sync`. `--code-only` syncs code only.
+- `scripts/add_wifi_host_pi.sh [host]`: add a Wi-Fi network (the user's phone hotspot)
+  to the 3B+ as `hotspot-<SSID>`, fixed address 172.20.10.14 (iPhone hotspot range),
+  priority over home. On the hotspot the 3B+ is at 172.20.10.14. Asks for SSID, Wi-Fi and
+  sudo passwords (or three stdin lines); none go in the repo. provision.sh leaves
+  `hotspot-*` profiles alone (it pins only home Wi-Fi to 192.168.0.197).
 - `scripts/flat_field_run.sh [host_pi] [camera_host]` then `uv run python
   scripts/flat_field_fit.py data/flat_field_<date>`: re-measure the camera's fixed
   colour shading (moves the mount up to ±0.3° az / ±0.2° alt through the hub, guarded
@@ -63,13 +69,21 @@ experimental results are in `documentation/hardware_findings.md`.
   a sudoers rule allows `/usr/local/sbin/roboscope-os-upgrade` only; the Zero via the
   3B+). The telescope interface's Upgrade OS button does the same in the background. Automatic upgrades are off on both
   (user's choice, 2026-11-29); logins and the telescope interface warn after 30 days.
+- The telescope interface is served by the 3B+'s hub itself at **http://roboscope.local/**
+  (port 80 redirected to 47623; home also http://192.168.0.197/, phone hotspot
+  http://172.20.10.14/), from a laptop or phone on the same network, no tunnel. Give
+  the user that URL. No login (user's choice, 2026-12-04). Phones are sent to the
+  phone layout /m (static/mobile.html); both pages share static/common.js, so change
+  shared behaviour (stream, steering safety, IMU, network) there. Its Network panel switches
+  the 3B+ between home Wi-Fi and the phone hotspot (`camera/network.py`, root helper
+  `roboscope-wifi`; it returns to the previous network if the new one fails).
 - `scripts/camera_view_via_host.sh [--private] [--no-browser] [host_pi]`: the telescope
   interface through an SSH tunnel to the camera hub on the 3B+, with plain ssh (no repo
   needed). By default the tunnel is open to the LAN (user's choice), and the script
   prints and opens the LAN URL, http://<this machine's IP>:47623/ (`/imu` for the tube
-  IMU), e.g. http://192.168.0.50:47623/. Give the user that URL, not 127.0.0.1: they
-  browse from another machine and remote desktop, and loopback URLs confused which
-  machine was meant (2026-12-01). Anyone on the LAN can change camera settings and
+  IMU), e.g. http://192.168.0.50:47623/. When a tunnel URL is needed, give that one,
+  not 127.0.0.1: the user browses from another machine and remote desktop, and
+  loopback URLs confused which machine was meant (2026-12-01). Anyone on the LAN can change camera settings and
   steer the mount while it runs. `--private` = loopback only.
 - `uv run python scripts/camera_view.py [--synthetic] [--private]`: the telescope
   interface in the browser, via an SSH tunnel to the camera hub on the 3B+ (`--host

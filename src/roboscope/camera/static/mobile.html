@@ -1,0 +1,345 @@
+<!doctype html>
+<!--
+  roboscope telescope interface for phones, served at "/m" by roboscope.camera.server
+  next to the full page "/" (static/index.html). Added 2026-12-04 as a prototype to
+  compare; the user chose to keep it. Phones opening "/" are sent here (index.html's
+  <head> script); "full page" keeps this phone on the full page until /m is opened
+  again (localStorage "roboscope.page"; opening /m clears it). Same server and APIs.
+  The stream, steering, IMU, network and message logic is shared with the full page in
+  static/common.js (RS); this file keeps the layout and wiring.
+
+  Layout, one column for a phone held upright:
+    - Top bar: name, camera and mount chips (as on the full page), "full page" link,
+      night/day theme (night, dim red, by default).
+    - Live view: full width, 4:3, from /stream?type=octet like the full page (frame
+      stamp, crosshair, base 180° rotation BASE_FLIP plus this browser's flips).
+    - Mount (with a mount): a large ▲▼◀▶ pad with ■ in the middle, az/alt readout,
+      speed as tap-able pills (the AudioStar handbox speeds 1–8 and "max"; the current
+      one highlighted), and a Calibrate button that stands out while the encoders
+      aren't calibrated. Steering is RS.makeJog, as on the full page: holding a button
+      sends a jog heartbeat every 200 ms and releasing sends stop; the server stops an
+      axis 0.6 s after its last heartbeat, so a dropped network or a closed tab stops
+      it too; leaving the tab (blur, visibilitychange, pagehide) stops both axes.
+      Touch: touch-action none, no text selection or long-press menu on the pad.
+    - Messages (only while there are any): the same lines as the full page's box
+      (refused command, calibration hint, mount error and last events, rejected
+      setting, camera error, browser error) with Clear (POST /api/mount/clear_events).
+    - Collapsible sections (<details>, all closed but Camera):
+      Camera: exposure and gain as large log sliders with their values, view
+        (fast/raw), fast fps.
+      Image: crosshair (server setting), true colour, flip H/V (this browser only;
+        the same localStorage keys as the full page, so both pages agree).
+      Tube IMU (when status.imu): tilt change, rotation, last bump, |a|, "zero",
+        link to /imu; the same calculation as the full page.
+      Network (when /api/network is available): the current Wi-Fi and address, a
+        switch button per other saved network, the same confirm and messages as the
+        full page.
+      Tools: Locate star, Snapshot; capture fps, CPU temperature.
+    Raw-view display settings (stretch, black/white, preview size), lens shading, the
+    raw .npy download and Upgrade OS are on the full page only.
+
+  Known limit: the Screen Wake Lock API needs HTTPS, so the phone may dim and lock during a session;
+  steering stops then (visibilitychange).
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#000000">
+<title>roboscope</title>
+<style>
+  :root { --bg:#000; --panel:#120000; --fg:#c33; --dim:#722; --line:#300; --accent:#f44; --ok:#c33; }
+  body.day { --bg:#1b1d21; --panel:#25282d; --fg:#e6e6e6; --dim:#9aa0a6; --line:#3a3e44; --accent:#ff8a65; --ok:#7fd99a; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.35 system-ui, sans-serif;
+         padding:0 0 env(safe-area-inset-bottom); }
+  header { position:sticky; top:0; z-index:2; display:flex; align-items:center; gap:6px; flex-wrap:wrap;
+           padding:calc(6px + env(safe-area-inset-top)) 10px 6px; background:var(--bg); border-bottom:1px solid var(--line); }
+  header b { font-size:16px; margin-right:2px; }
+  .chip { border:1px solid var(--line); border-radius:10px; padding:1px 7px; color:var(--dim); font-size:12px; white-space:nowrap; }
+  .chip.ok { color:var(--ok); } .chip.bad { color:var(--accent); border-color:var(--accent); }
+  .spacer { flex:1; }
+  a { color:var(--fg); }
+  button, select, input { font:inherit; color:var(--fg); background:var(--panel); border:1px solid var(--line); border-radius:8px; }
+  button { padding:8px 12px; min-height:40px; }
+  button:active { border-color:var(--accent); }
+  button.small { min-height:32px; padding:4px 10px; font-size:13px; }
+  button:disabled { opacity:.5; }
+  .card { margin:8px; padding:10px; border:1px solid var(--line); border-radius:10px; background:var(--panel); }
+  h2, summary { font-size:12px; text-transform:uppercase; letter-spacing:.08em; color:var(--dim); margin:0; }
+  h2 { display:flex; align-items:center; justify-content:space-between; margin-bottom:8px; }
+  details.card > summary { list-style:none; display:flex; justify-content:space-between; min-height:28px; align-items:center; }
+  details.card > summary::after { content:"＋"; } details.card[open] > summary::after { content:"－"; }
+  details.card[open] > summary { margin-bottom:8px; }
+  #view { position:relative; background:#000; }
+  #screen { display:block; width:100%; aspect-ratio:4/3; }
+  body:not(.color) #screen { filter:grayscale(1); }
+  body:not(.color):not(.day) #screen { filter:grayscale(1) sepia(1) hue-rotate(-50deg) saturate(4) brightness(.8); }
+  /* Mount pad: big targets, no selection or long-press menu, no scrolling from the pad. */
+  .mountrow { display:flex; gap:12px; align-items:center; }
+  .pad { display:grid; grid-template-columns:repeat(3, 64px); grid-template-rows:repeat(3, 64px); gap:6px;
+         touch-action:none; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; }
+  .pad button { font-size:24px; padding:0; min-height:0; border-radius:12px; touch-action:none; }
+  .pad button.held { background:var(--line); border-color:var(--accent); }
+  #m_stop { color:var(--accent); font-weight:bold; }
+  .pos { flex:1; display:grid; grid-template-columns:auto 1fr; gap:2px 8px; align-items:baseline; margin:0; }
+  .pos dt { color:var(--dim); } .pos dd { margin:0; font-size:24px; text-align:right; font-variant-numeric:tabular-nums; }
+  .pills { display:flex; gap:6px; overflow-x:auto; padding:8px 0 2px; scrollbar-width:none; }
+  .pills button { min-height:34px; padding:4px 10px; font-size:13px; white-space:nowrap; flex:none; }
+  .pills button.on { border-color:var(--accent); color:var(--accent); }
+  #m_cal.need { border-color:var(--accent); color:var(--accent); font-weight:bold; }
+  .lines { white-space:pre-wrap; color:var(--accent); font-size:13px; }
+  .dim { color:var(--dim); font-size:13px; }
+  .slider { margin:6px 0 12px; }
+  .slider label { display:flex; justify-content:space-between; color:var(--dim); font-size:13px; }
+  .slider label b { color:var(--fg); font-weight:normal; font-variant-numeric:tabular-nums; }
+  input[type=range] { width:100%; height:32px; background:none; border:none; accent-color:var(--accent); }
+  .f { display:flex; justify-content:space-between; align-items:center; gap:8px; margin:6px 0; }
+  .f > span { color:var(--dim); font-size:13px; }
+  select { min-height:36px; padding:4px 6px; }
+  .toggles { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .toggles label { display:flex; align-items:center; gap:8px; min-height:36px; }
+  .toggles input { width:22px; height:22px; accent-color:var(--accent); }
+  dl.kv { display:grid; grid-template-columns:auto 1fr; gap:2px 10px; margin:0; font-size:14px; }
+  dl.kv dt { color:var(--dim); } dl.kv dd { margin:0; text-align:right; font-variant-numeric:tabular-nums; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; }
+</style>
+</head>
+<body>
+<header>
+  <b>roboscope</b>
+  <span id="chip_cam" class="chip">camera …</span>
+  <span id="chip_mount" class="chip" hidden>mount …</span>
+  <span class="spacer"></span>
+  <a href="/" id="full_link" class="small">full page</a>
+  <button id="theme" class="small" type="button">day</button>
+</header>
+
+<div id="view"><canvas id="screen" width="640" height="480"></canvas></div>
+
+<section class="card" id="mount" hidden>
+  <h2>Mount <button id="m_cal" class="small" type="button">Calibrate</button></h2>
+  <div class="mountrow">
+    <div class="pad">
+      <span></span><button data-axis="alt" data-dir="1" aria-label="Alt +">▲</button><span></span>
+      <button data-axis="az" data-dir="-1" aria-label="Az −">◀</button>
+      <button id="m_stop" aria-label="stop both axes">■</button>
+      <button data-axis="az" data-dir="1" aria-label="Az +">▶</button>
+      <span></span><button data-axis="alt" data-dir="-1" aria-label="Alt −">▼</button><span></span>
+    </div>
+    <dl class="pos"><dt>az °</dt><dd id="m_az">–</dd><dt>alt °</dt><dd id="m_alt">–</dd>
+      <dt>°/s</dt><dd id="m_speed_show" style="font-size:16px">–</dd></dl>
+  </div>
+  <div class="pills" id="m_pills"></div>
+  <div id="m_status" class="dim"></div>
+</section>
+
+<section class="card" id="messages" hidden>
+  <h2>Messages <button id="msg_clear" class="small" type="button">Clear</button></h2>
+  <div class="lines" id="m_set_error"></div>
+  <div class="lines" id="m_error"></div>
+  <div class="lines" id="set_error"></div>
+  <div class="lines" id="error"></div>
+  <div class="lines" id="client_error"></div>
+</section>
+
+<details class="card" open>
+  <summary>Camera <span id="cam_sum" class="dim"></span></summary>
+  <div class="slider"><label>Exposure <b id="exp_show">–</b></label>
+    <input id="exposure_log" type="range" min="-2" max="4" step="0.01"></div>
+  <div class="slider"><label>Gain <b id="gain_show">–</b></label>
+    <input id="gain_log" type="range" min="0" max="6" step="0.01"></div>
+  <div class="f"><span>View</span><select id="view_sel"><option value="fast">fast (colour)</option><option value="raw">raw (linear)</option></select></div>
+  <div class="f" id="fast_row"><span>Fast fps</span><select id="fast_fps">
+    <option>5</option><option>10</option><option>15</option><option>20</option><option>30</option></select></div>
+</details>
+
+<details class="card">
+  <summary>Image</summary>
+  <div class="toggles">
+    <label><input id="crosshair" type="checkbox"> crosshair</label>
+    <label><input id="color" type="checkbox"> true colour</label>
+    <label><input id="flip_x" type="checkbox"> flip H</label>
+    <label><input id="flip_y" type="checkbox"> flip V</label>
+  </div>
+</details>
+
+<details class="card" id="imu_box" hidden>
+  <summary>Tube IMU <span id="imu_sum" class="dim"></span></summary>
+  <dl class="kv" id="imu_status"></dl>
+  <div class="row" style="margin-top:8px"><button id="imu_zero" class="small" type="button">zero tilt</button>
+    <a href="/imu" class="small" style="align-self:center">plots →</a></div>
+</details>
+
+<details class="card" id="net_box" hidden>
+  <summary>Network <span id="net_sum" class="dim"></span></summary>
+  <div id="net_cur"></div>
+  <div class="row" id="net_btns" style="margin-top:8px"></div>
+  <div id="net_msg" class="dim" style="margin-top:6px; white-space:pre-wrap"></div>
+</details>
+
+<details class="card">
+  <summary>Tools</summary>
+  <div class="row"><button id="locate" type="button">Locate star</button>
+    <a href="/snapshot.jpg" download="snapshot.jpg"><button type="button">Snapshot</button></a></div>
+  <dl class="kv" id="fix" style="margin-top:8px"></dl>
+  <dl class="kv" id="status" style="margin-top:8px"></dl>
+</details>
+
+<script src="/common.js"></script>
+<script>
+// Page wiring only; the stream, steering, IMU, network and message logic is shared with
+// the full page in static/common.js (RS).
+const $ = RS.$, fmt = RS.fmt, list = RS.list, post = RS.post;
+let status = {}, settings = {}, mountOn = false;
+const logError = msg => RS.logError($("client_error"), msg, "/m");
+addEventListener("error", e => logError(`script error: ${e.message} (${e.lineno})`));
+addEventListener("unhandledrejection", e => logError(`unhandled: ${e.reason}`));
+
+// Messages: shown only while a line has text (same lines as the full page).
+RS.watchMessages($("messages"), [...document.querySelectorAll("#messages .lines")]);
+$("msg_clear").addEventListener("click", async () => {
+  for (const id of ["m_set_error", "set_error", "client_error"]) $(id).textContent = "";
+  if (mountOn) try { showMount(await post("/api/mount/clear_events")); } catch (e) { $("m_set_error").textContent = "clear: " + e.message; }
+});
+
+// Theme; true colour and flips are shared with the full page (RS.initPrefs).
+$("theme").addEventListener("click", () => { $("theme").textContent = document.body.classList.toggle("day") ? "night" : "day"; });
+RS.initPrefs($("color"), $("flip_x"), $("flip_y"));
+// "full page" keeps this phone on the full page until it opens /m again (index.html's
+// redirect checks this key).
+$("full_link").addEventListener("click", () => localStorage.setItem("roboscope.page", "full"));
+localStorage.removeItem("roboscope.page");
+
+// ---- Camera settings ----
+async function send(changes) {
+  try { showSettings(await post("/api/settings", changes)); $("set_error").textContent = ""; }
+  catch (e) { $("set_error").textContent = "setting rejected: " + e.message; }
+}
+const expFromLog = v => Number((10 ** Number(v)).toPrecision(3));
+const gainFromLog = v => Number((2 ** Number(v)).toPrecision(3));
+const expText = ms => ms >= 1000 ? `${fmt(ms / 1000, 2)} s` : `${fmt(ms, ms < 10 ? 2 : 0)} ms`;
+function showSettings(s) {
+  settings = s;
+  if (document.activeElement !== $("exposure_log")) $("exposure_log").value = Math.log10(s.exposure_ms);
+  if (document.activeElement !== $("gain_log")) $("gain_log").value = Math.log2(s.gain);
+  $("exp_show").textContent = expText(s.exposure_ms);
+  $("gain_show").textContent = `${fmt(s.gain, 1)}×` + (s.gain > 12 ? " (digital above ~12×)" : "");
+  $("view_sel").value = s.view; $("fast_row").hidden = s.view !== "fast";
+  $("fast_fps").value = String(Math.round(s.fast_fps));
+  $("crosshair").checked = s.crosshair;
+}
+$("exposure_log").addEventListener("input", e => { $("exp_show").textContent = expText(expFromLog(e.target.value)); });
+$("exposure_log").addEventListener("change", e => send({exposure_ms: expFromLog(e.target.value)}));
+$("gain_log").addEventListener("input", e => { $("gain_show").textContent = `${fmt(gainFromLog(e.target.value), 1)}×`; });
+$("gain_log").addEventListener("change", e => send({gain: gainFromLog(e.target.value)}));
+$("view_sel").addEventListener("change", e => send({view: e.target.value}));
+$("fast_fps").addEventListener("change", e => send({fast_fps: Number(e.target.value)}));
+$("crosshair").addEventListener("change", e => send({crosshair: e.target.checked}));
+
+// ---- Live view (RS.runStream + RS.drawFrame) ----
+RS.runStream({
+  onFrame: (bmp, p) => RS.drawFrame($("screen"), bmp, p, {settings, status, flipX: $("flip_x").checked,
+                                                         flipY: $("flip_y").checked, fontPx: 11, tenths: false}),
+  onFlowing: () => { $("client_error").textContent = ""; },
+  onError: msg => { if (!document.hidden) logError(msg); },
+});
+
+// ---- Status (every 2 s) ----
+async function poll() {
+  try {
+    const s = await (await fetch("/api/status")).json();
+    status = s; showSettings(s.settings);
+    const camErr = s.last_error || "";
+    $("chip_cam").textContent = (camErr ? "camera error" : `${fmt(s.fps, 0)} fps`) + (s.idle ? " · idle" : "");
+    $("chip_cam").className = "chip " + (camErr ? "bad" : "ok");
+    $("cam_sum").textContent = `${expText(s.settings.exposure_ms)} · ${fmt(s.settings.gain, 1)}×`;
+    $("error").textContent = camErr ? "camera: " + camErr : "";
+    list($("status"), {"capture fps": s.fps, "CPU °C": s.temperature_c, camera: s.info.model});
+    $("imu_box").hidden = !s.imu;
+    if (s.mount !== mountOn) { mountOn = !!s.mount; $("mount").hidden = $("chip_mount").hidden = !mountOn; pollMount(); }
+  } catch (e) { $("error").textContent = "status: " + e; }
+}
+poll(); setInterval(poll, 2000);
+
+// ---- Mount: RS.makeJog (hold to move, release to stop; its safety rules), speed pills ----
+const PRESETS = [["max", "max"], ["8", 1.5], ["7", 1], ["6", 0.5], ["5", 0.27], ["4", 0.067], ["3", 0.033], ["2", 0.008], ["1", 0.004]];
+let speed = null, mountMax = null;
+const speedNow = () => speed === "max" && mountMax ? Math.min(mountMax.az, mountMax.alt) : speed;
+function showPills() {
+  $("m_pills").replaceChildren(...PRESETS.map(([label, v]) => {
+    const b = document.createElement("button"); b.type = "button";
+    b.textContent = label === "max" ? "max" : `${label} · ${v}`;
+    b.title = label === "max" ? "fastest both axes allow" : `handbox speed ${label}: ${v} °/s`;
+    b.classList.toggle("on", speed === v);
+    b.addEventListener("click", () => { speed = v; showPills(); });
+    return b;
+  }));
+  $("m_speed_show").textContent = speed == null ? "–" : fmt(speedNow(), 3);
+}
+RS.makeJog({buttons: document.querySelectorAll(".pad button[data-axis]"), stopBtn: $("m_stop"),
+            speed: speedNow, onStatus: showMount, onError: text => { $("m_set_error").textContent = text; }});
+$("m_cal").addEventListener("click", async () => {
+  if (!confirm("Calibrate the encoder LEDs? Takes ~9 s and turns each motor slightly. Needed after every mount power-up.")) return;
+  $("m_cal").disabled = true;
+  try { showMount(await post("/api/mount/calibrate")); $("m_set_error").textContent = ""; }
+  catch (e) { $("m_set_error").textContent = "calibrate: " + e.message; }
+  finally { $("m_cal").disabled = false; }
+});
+function showMount(m) {
+  mountMax = m.max_speed_dps;
+  if (speed == null) { speed = m.default_speed_dps; showPills(); }
+  $("m_speed_show").textContent = fmt(speedNow(), 3);
+  const d = m.degrees || {}, v = m.speed_dps || {};
+  $("m_az").textContent = d.az != null ? d.az.toFixed(3) : "–";
+  $("m_alt").textContent = d.alt != null ? d.alt.toFixed(3) : "–";
+  const lines = [];
+  if (v.az || v.alt) lines.push(`moving: az ${fmt(v.az, 3)}, alt ${fmt(v.alt, 3)} °/s`);
+  if (m.goto && m.goto.state !== "idle") lines.push(`goto ${m.goto.state}${m.goto.message ? ": " + m.goto.message : ""}`);
+  $("m_status").textContent = lines.join("\n");
+  const {word, bad, hint} = RS.mountState(m);
+  $("chip_mount").textContent = "mount " + word;
+  $("chip_mount").className = "chip " + (bad ? "bad" : "ok");
+  $("m_cal").classList.toggle("need", m.calibrated === false);
+  $("m_error").textContent = [hint, m.error && "mount: " + m.error, ...(m.events || [])].filter(Boolean).join("\n");
+}
+async function pollMount() {
+  if (!mountOn) return;
+  try { showMount(await (await fetch("/api/mount")).json()); }
+  catch (e) { $("chip_mount").textContent = "mount ?"; $("chip_mount").className = "chip bad"; }
+}
+setInterval(pollMount, 500);
+
+// ---- Tube IMU (RS.imuTracker; polled every 0.5 s while shown) ----
+const imu = RS.imuTracker();
+async function pollImu() {
+  if ($("imu_box").hidden) return;
+  try {
+    const j = await (await fetch("/api/imu?passive=1" + (imu.lastSeq != null ? `&after=${imu.lastSeq}` : ""))).json();
+    if (!j.available) { list($("imu_status"), {error: j.error || "unavailable"}); return; }
+    const r = imu.add(j);
+    if (!r) return;
+    $("imu_sum").textContent = `tilt ${r.tilt.toFixed(1)}′`;
+    list($("imu_status"), RS.imuRows(r));
+  } catch (e) { list($("imu_status"), {error: String(e)}); }
+}
+setInterval(pollImu, 500);
+$("imu_zero").addEventListener("click", () => { imu.zero(); pollImu(); });
+
+// ---- Network (RS.networkPanel) ----
+RS.networkPanel({box: $("net_box"), cur: $("net_cur"), btns: $("net_btns"), msg: $("net_msg"), sum: $("net_sum")}, "/m", "phone");
+
+// ---- Tools ----
+$("locate").addEventListener("click", async () => {
+  $("locate").disabled = true; $("fix").innerHTML = "<dt>locating…</dt>";
+  try {
+    const r = await fetch("/api/locate"); const j = await r.json();
+    if (!r.ok) list($("fix"), {error: j.error});
+    else if (!j.found) list($("fix"), {found: "no star", frame: j.frame.seq});
+    else list($("fix"), {x: j.x, y: j.y, snr: j.snr, peak: j.peak, saturated: String(j.saturated)});
+  } finally { $("locate").disabled = false; }
+});
+</script>
+</body>
+</html>

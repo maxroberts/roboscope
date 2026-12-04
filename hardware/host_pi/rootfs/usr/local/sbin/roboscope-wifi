@@ -1,0 +1,93 @@
+#!/bin/bash
+# Switch the host Pi's Wi-Fi to another saved network, returning to the previous one if
+# the new one doesn't come up: the one network command the login user may run as root
+# without a password (sudoers rule written by provision.sh), for the telescope
+# interface's Network panel (POST /api/network/switch, roboscope.camera.network).
+# Deployed from the roboscope repo (hardware/host_pi/rootfs, mode 755); edit it there,
+# not on the Pi.
+#
+# Usage (as root, normally `sudo -n /usr/local/sbin/roboscope-wifi switch <profile>`):
+#   switch <profile>  check that <profile> is a saved Wi-Fi connection (NetworkManager
+#                     connection of type 802-11-wireless) other than the active one,
+#                     then launch `run` as the transient systemd unit
+#                     roboscope-wifi-switch.service and return at once (exit 0). A unit
+#                     of its own, so the switch carries on while the network the caller
+#                     came in on goes away.
+#   run <profile>     do the switch in the foreground: wait SETTLE_S (so the caller's
+#                     HTTP reply gets out first), `nmcli connection up <profile>` with
+#                     UP_TIMEOUT_S; if that fails, bring the previous profile back up.
+# Any other argument is refused (exit 64), since sudo lets the user pass any.
+# Exit status: 0 started/switched, 2 a switch is already running, 3 unknown profile,
+# 4 already on that profile, 5 switched back (run only), 6 failed both (run only).
+#
+# STATE (world-readable JSON, read by roboscope.camera.network): {"state":
+# "switching"|"done"|"reverted"|"failed", "target", "previous", "pid", "started",
+# "finished" (epoch s or null), "message"}. "reverted": the target didn't come up and
+# the previous network is back. "failed": neither came up; NetworkManager then keeps
+# trying its saved networks on its own (highest autoconnect priority first).
+#
+# Test hooks: ROBOSCOPE_NMCLI, ROBOSCOPE_WIFI_STATE, ROBOSCOPE_WIFI_SETTLE_S and
+# ROBOSCOPE_WIFI_TEST=1 (skip the root check, no systemd-run; tests/test_wifi_switch.py).
+# sudo resets the environment, so they can't be set through the sudoers rule.
+set -uo pipefail
+SELF=$(readlink -f "$0")   # /usr/local/sbin/roboscope-wifi when deployed
+NMCLI=${ROBOSCOPE_NMCLI:-nmcli}
+STATE=${ROBOSCOPE_WIFI_STATE:-/var/lib/roboscope/wifi-switch.json}
+SETTLE_S=${ROBOSCOPE_WIFI_SETTLE_S:-2}
+UP_TIMEOUT_S=30
+LOCK=${STATE%.json}.lock
+TEST=${ROBOSCOPE_WIFI_TEST:-0}
+
+case "${1:-}" in switch|run) ;; *) echo "usage: $SELF switch|run <profile>" >&2; exit 64 ;; esac
+[ $# -eq 2 ] && [ -n "$2" ] || { echo "usage: $SELF switch|run <profile>" >&2; exit 64; }
+[ "$TEST" = 1 ] || [ "$(id -u)" -eq 0 ] || { echo "run as root (sudo)" >&2; exit 1; }
+cmd=$1 target=$2
+mkdir -p "$(dirname "$STATE")"
+
+# The saved Wi-Fi profiles, one name per line (nmcli -t escapes ':' and '\' in names).
+wifi_profiles() {
+    "$NMCLI" -t -f NAME,TYPE connection show | sed -n 's/:802-11-wireless$//p' \
+        | sed 's/\\:/:/g; s/\\\\/\\/g'
+}
+# The profile active on the Wi-Fi device, or nothing.
+active_wifi() {
+    "$NMCLI" -t -f NAME,TYPE,DEVICE connection show --active \
+        | sed -n 's/:802-11-wireless:[^:]*$//p' | sed 's/\\:/:/g; s/\\\\/\\/g' | head -1
+}
+
+if [ "$cmd" = switch ]; then
+    wifi_profiles | grep -qxF -- "$target" || { echo "no saved Wi-Fi network '$target'" >&2; exit 3; }
+    [ "$(active_wifi)" != "$target" ] || { echo "already on '$target'" >&2; exit 4; }
+    if ! flock -n "$LOCK" true; then echo "a network switch is already running" >&2; exit 2; fi
+    if [ "$TEST" = 1 ]; then exec "$SELF" run "$target"; fi
+    exec systemd-run --unit=roboscope-wifi-switch --collect --quiet "$SELF" run "$target"
+fi
+
+exec 9>"$LOCK"
+flock -n 9 || { echo "a network switch is already running" >&2; exit 2; }
+previous=$(active_wifi)
+started=$(date +%s)
+write_state() {   # $1 state, $2 finished (epoch or null), $3 message
+    python3 -c 'import json, sys
+s, tgt, prev, pid, t0, fin, msg, path = sys.argv[1:]
+d = {"state": s, "target": tgt, "previous": prev or None, "pid": int(pid),
+     "started": int(t0), "finished": None if fin == "null" else int(fin), "message": msg}
+open(path + ".tmp", "w").write(json.dumps(d) + "\n")' \
+        "$1" "$target" "$previous" $$ "$started" "$2" "$3" "$STATE" \
+        && chmod 644 "$STATE.tmp" && mv "$STATE.tmp" "$STATE"
+}
+write_state switching null "switching from '${previous:-none}' to '$target'"
+sleep "$SETTLE_S"
+if out=$("$NMCLI" -w "$UP_TIMEOUT_S" connection up "$target" 2>&1); then
+    write_state done "$(date +%s)" "on '$target'"
+    exit 0
+fi
+# nmcli's reason is its "Error: ..." line (a "Hint: use journalctl ..." line follows).
+reason=$(echo "$out" | grep -m1 '^Error' || echo "$out" | head -1)
+msg="'$target' didn't come up (${reason#Error: })"
+if [ -n "$previous" ] && "$NMCLI" -w "$UP_TIMEOUT_S" connection up "$previous" >/dev/null 2>&1; then
+    write_state reverted "$(date +%s)" "$msg; back on '$previous'"
+    exit 5
+fi
+write_state failed "$(date +%s)" "$msg; couldn't bring '${previous:-none}' back either (NetworkManager keeps trying saved networks)"
+exit 6

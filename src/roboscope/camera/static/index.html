@@ -3,12 +3,20 @@
   roboscope telescope interface (camera view and settings, mount steering and gotos,
   Pi status and OS upgrades), served by roboscope.camera.server at "/".
 
+  Shared code: the stream reader and frame drawing, hold-to-move steering, the mount
+  state word, the IMU calculation, the Network panel, the Messages box and the colour
+  and flip preferences come from static/common.js (RS), which the phone page "/m"
+  (static/mobile.html) uses too. This file keeps the layout and wiring.
+  Phones are sent to "/m" (a script in <head>: touch screen ≤ 820 px wide), unless the
+  browser chose the full page ("full page" on /m or "/?full"; localStorage
+  "roboscope.page").
+
   Layout (redesigned 2026-12-03 at the user's request: compact, no dead space, grouped
   by task; mount and IMU above the image, camera controls beside it):
     - Header bar: name; chips for the camera (model, capture fps or "error", idle) and
       the mount (ready / not calibrated / calibrating… / fault / not connected; shown
-      only with a mount), red-bordered when something needs attention; the day/night
-      theme button.
+      only with a mount), red-bordered when something needs attention; a "phone" link
+      to /m; the day/night theme button.
     - Top band, side by side (wrapping on narrow windows):
       Mount (only with a mount; server --mount, GET /api/mount answers): the ▲▼◀▶ pad,
         the az/alt readout, speed (°/s, default from the server, clamped there to each
@@ -47,6 +55,16 @@
         server setting), true colour and flip H/V (this browser only, saved locally).
       Tools: Locate star (GET /api/locate; the result is listed below), Snapshot,
         Raw .npy.
+      Network (only when the server has a network backend: the hub's --network auto,
+        or the synthetic preview's fake; GET /api/network, polled every 15 s, every
+        2 s during a switch): which Wi-Fi the telescope's Pi is on and its address,
+        and a button per other saved network ("Switch to hotspot: …" / "Switch to
+        home: …", marked "not seen" if it wasn't in the Pi's last scan). After a
+        confirm that says where to reconnect (http://roboscope.local/, or the
+        network's own address) and that the Pi returns to the current network if the
+        new one doesn't come up in ~30 s, POST /api/network/switch starts the switch.
+        The page usually loses the Pi then (unless this device is on the new network
+        too) and says so; the last switch's outcome is shown below the buttons.
       Status (collapsed; the summary shows capture fps and CPU temperature): the
         camera's details and, on a Pi, "Upgrade OS (both Pis)" (after a confirm, POST
         /api/os_upgrade starts the upgrade in the background on this Pi and, through
@@ -66,20 +84,20 @@
   colour JPEG stream (smooth scaling); "raw" is the linear preview (pixelated scaling,
   so pixels stay visible). "True colour" (default on) shows the image unfiltered; off,
   it is grey, red-tinted in the night theme. The image is shown rotated 180° by default
-  (BASE_FLIP, the user's choice, 2026-11-29, so the scene moves the right way with the
+  (RS.BASE_FLIP, the user's choice, 2026-11-29, so the scene moves the right way with the
   mount buttons); flip H/V mirror it further, with the star box. Display only: star
   positions, snapshots and .npy downloads keep the sensor's own orientation.
 
   Mount steering: hold a pad button or an arrow key to move, release to stop (200 ms
   jog heartbeats; the server stops an axis 0.6 s after the last one, so a closed tab or
-  lost network stops it too). ■, Space or Esc stops both axes; leaving the tab or
-  window stops them as well. The presets are the AudioStar handbox's speeds 1–8, from
+  lost network stops it too; RS.makeJog). ■, Space or Esc stops both axes; leaving the
+  tab or window (blur, hidden, pagehide) stops them as well. The presets are the AudioStar handbox's speeds 1–8, from
   the NG manual's "Slew Speeds" table (°/s). Any jog, Stop or calibrate cancels a
   running goto. Positions are mount degrees from the controller's zero, not sky
   coordinates, and which way "+" turns each axis isn't verified yet.
 
   The page changes CameraSettings with POST /api/settings and polls /api/status every
-  2 s, /api/mount and /api/imu every 0.5 s. Dark, dim-red theme ("night") by default to keep the
+  2 s, /api/mount and /api/imu every 0.5 s, /api/network every 15 s. Dark, dim-red theme ("night") by default to keep the
   observer's dark adaptation; "day" switches to a neutral dark-grey theme.
 -->
 <html lang="en">
@@ -87,6 +105,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>roboscope telescope interface</title>
+<script>
+// Phones go to the phone page /m (static/mobile.html): a touch screen no wider than
+// 820 px, unless this browser chose the full page ("full page" on /m, or /?full), which
+// sets localStorage "roboscope.page" = "full" until /m is opened again.
+(() => {
+  if (new URLSearchParams(location.search).has("full")) localStorage.setItem("roboscope.page", "full");
+  if (localStorage.getItem("roboscope.page") !== "full"
+      && matchMedia("(pointer: coarse) and (max-width: 820px)").matches) location.replace("/m");
+})();
+</script>
 <style>
   :root { --bg:#000; --panel:#120000; --fg:#c33; --dim:#722; --line:#300; --accent:#f44; --ok:#c33; }
   body.day { --bg:#1b1d21; --panel:#25282d; --fg:#e6e6e6; --dim:#9aa0a6; --line:#3a3e44; --accent:#ff8a65; --ok:#7fd99a; }
@@ -153,6 +181,7 @@
   <span id="chip_cam" class="chip">camera …</span>
   <span id="chip_mount" class="chip" hidden>mount …</span>
   <span class="spacer"></span>
+  <a href="/m" class="small" title="the phone layout">phone</a>
   <button id="theme" class="small" type="button">day</button>
 </header>
 <div class="band" id="band">
@@ -233,6 +262,12 @@
       </div>
       <dl id="fix" style="margin-top:6px"></dl>
     </section>
+    <section id="net_box" hidden>
+      <h2>Network</h2>
+      <div id="net_cur"></div>
+      <div class="row" id="net_btns" style="margin-top:6px"></div>
+      <div id="net_msg" style="color:var(--dim); margin-top:4px; white-space:pre-wrap"></div>
+    </section>
     <details id="status_box">
       <summary>Status <span id="status_sum"></span></summary>
       <dl id="status"></dl>
@@ -244,17 +279,15 @@
     </details>
   </aside>
 </main>
+<script src="/common.js"></script>
 <script>
-const $ = id => document.getElementById(id);
+const $ = RS.$;   // shared helpers and logic: static/common.js
 let mountOn = false;                // the server steers a mount (status.mount, 2 s poll)
 const fields = ["mode","exposure_ms","gain","view","fast_fps","lens_shading","stretch","black","white","crosshair","preview_size","preview_fps"];
 let settings = {}, status = {};     // latest from the server (show / poll)
-// Report an error on the page and in the server's log (best effort; never throws).
-function logError(msg) {
-  $("client_error").textContent = msg;     // its own line: the status poll rewrites #error
-  fetch("/api/client_log", {method: "POST", headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({message: msg, agent: navigator.userAgent})}).catch(() => {});
-}
+// Report an error on the page (its own line: the status poll rewrites #error) and in
+// the server's log.
+const logError = msg => RS.logError($("client_error"), msg);
 window.addEventListener("error", e => logError(`script error: ${e.message} (${e.filename}:${e.lineno})`));
 window.addEventListener("unhandledrejection", e => logError(`unhandled: ${e.reason}`));
 
@@ -287,8 +320,7 @@ const gainFromLog = v => Number((2 ** Number(v)).toPrecision(3));
 $("gain_log").addEventListener("input", e => { $("gain").value = gainFromLog(e.target.value); });
 $("gain_log").addEventListener("change", e => send({gain: gainFromLog(e.target.value)}));
 
-const fmt = (v, d=2) => typeof v === "number" ? (Number.isInteger(v) ? v : v.toFixed(d)) : (v ?? "–");
-function list(el, obj) { el.innerHTML = Object.entries(obj).map(([k,v]) => `<dt>${k}</dt><dd>${fmt(v)}</dd>`).join(""); }
+const fmt = RS.fmt, list = RS.list;
 
 $("locate").addEventListener("click", async () => {
   $("locate").disabled = true; $("fix").innerHTML = "<dt>locating…</dt>";
@@ -304,125 +336,21 @@ $("theme").addEventListener("click", () => {
   const day = document.body.classList.toggle("day");
   $("theme").textContent = day ? "night" : "day";
 });
-// True colour: this browser only (localStorage), default on.
-$("color").checked = localStorage.getItem("roboscope.color") !== "0";
-document.body.classList.toggle("color", $("color").checked);
-$("color").addEventListener("change", e => {
-  localStorage.setItem("roboscope.color", e.target.checked ? "1" : "0");
-  document.body.classList.toggle("color", e.target.checked);
-});
-// Flip: display only. BASE_FLIP is the default orientation for every viewer: the camera
-// sits rotated 180° (both flips), chosen by the user on 2026-11-29 so that the scene
-// moves the right way on screen. The boxes flip relative to it: this browser only
-// (localStorage, "roboscope.flip2_*"; the older "roboscope.flip_*" keys stored absolute
-// flips and are dropped), default unchecked. draw() combines the two.
-const BASE_FLIP = {x: true, y: true};
-for (const id of ["flip_x", "flip_y"]) {
-  localStorage.removeItem("roboscope." + id);
-  $(id).checked = localStorage.getItem("roboscope.flip2_" + id.slice(-1)) === "1";
-  $(id).addEventListener("change", e => localStorage.setItem("roboscope.flip2_" + id.slice(-1), e.target.checked ? "1" : "0"));
-}
+// True colour and flip H/V: this browser only, shared with the phone page (see
+// RS.initPrefs; the image is drawn rotated 180° by default, RS.BASE_FLIP).
+RS.initPrefs($("color"), $("flip_x"), $("flip_y"));
 
-// ---- Stream: read /stream with fetch, draw each JPEG and the overlays on the canvas ----
-// Parts are "--frame", headers (Content-Length, X-Seq, X-Wall-Time, ...), a blank
-// line, the JPEG. Only the newest frame is drawn if decoding falls behind.
-const enc = new TextEncoder(), dec = new TextDecoder();
-const SEP = enc.encode("\r\n\r\n");
-function indexOf(buf, pat, from = 0) {
-  outer: for (let i = from; i <= buf.length - pat.length; i++) {
-    for (let j = 0; j < pat.length; j++) if (buf[i + j] !== pat[j]) continue outer;
-    return i;
-  }
-  return -1;
-}
-function concat(a, b) { const c = new Uint8Array(a.length + b.length); c.set(a); c.set(b, a.length); return c; }
-let pending = null, drawing = false, frameInfo = null;
-async function runStream() {
-  for (;;) {
-    let got = 0, frames = 0;
-    const t0 = Date.now();
-    try {
-      const r = await fetch("/stream?type=octet&t=" + Date.now(), {cache: "no-store"});
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      if (!r.body) throw new Error("this browser gives no streaming response body");
-      const reader = r.body.getReader();
-      let buf = new Uint8Array(0);
-      for (;;) {
-        let i;
-        while ((i = indexOf(buf, SEP)) < 0) {
-          const {value, done} = await reader.read(); if (done) throw new Error("stream ended");
-          buf = concat(buf, value); got += value.length;
-        }
-        const head = dec.decode(buf.subarray(0, i));
-        const get = k => (new RegExp(k + ":\\s*([^\\r\\n]+)", "i").exec(head) || [])[1];
-        const len = Number(get("Content-Length"));
-        while (buf.length < i + 4 + len) {
-          const {value, done} = await reader.read(); if (done) throw new Error("stream ended");
-          buf = concat(buf, value); got += value.length;
-        }
-        frames++;
-        if (frames === 1) $("client_error").textContent = "";   // flowing again
-        pending = {jpg: buf.slice(i + 4, i + 4 + len), seq: get("X-Seq"), wall: Number(get("X-Wall-Time")),
-                   arrived: Date.now() / 1000};
-        buf = buf.slice(i + 4 + len);
-        if (!drawing) drawNext();
-      }
-    } catch (e) {
-      logError(`stream: ${e.name}: ${e.message} after ${((Date.now() - t0) / 1000).toFixed(1)} s, `
-               + `${got} bytes, ${frames} frames (retrying)`);
-      await new Promise(res => setTimeout(res, 2000));
-    }
-  }
-}
-async function drawNext() {
-  drawing = true;
-  while (pending) {
-    const p = pending; pending = null;
-    try {
-      const bmp = await createImageBitmap(new Blob([p.jpg], {type: "image/jpeg"}));
-      draw(bmp, p); bmp.close();
-    } catch (e) { /* a bad JPEG: skip it */ }
-  }
-  drawing = false;
-}
-function draw(bmp, p) {
-  const c = $("screen"), dpr = window.devicePixelRatio || 1;
-  const w = Math.round(c.clientWidth * dpr), h = Math.round(w * bmp.height / bmp.width);
-  if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
-  const g = c.getContext("2d");
-  g.imageSmoothingEnabled = settings.view !== "raw";      // raw: keep pixels visible
-  const fx = BASE_FLIP.x !== $("flip_x").checked, fy = BASE_FLIP.y !== $("flip_y").checked;
-  g.save(); g.translate(fx ? w : 0, fy ? h : 0); g.scale(fx ? -1 : 1, fy ? -1 : 1);
-  g.drawImage(bmp, 0, 0, w, h);
-  g.restore();                          // overlays below stay unmirrored (readable text)
-  const px = Math.max(1, Math.round(dpr));
-  g.lineWidth = px;
-  if (settings.crosshair) {                                // dashed black/white: visible anywhere
-    for (const [color, off] of [["#fff", 0], ["#000", 6 * px]]) {
-      g.strokeStyle = color; g.setLineDash([6 * px, 6 * px]); g.lineDashOffset = off;
-      g.beginPath(); g.moveTo(w / 2, 0); g.lineTo(w / 2, h); g.moveTo(0, h / 2); g.lineTo(w, h / 2); g.stroke();
-    }
-    g.setLineDash([]);
-  }
-  const fix = status.last_fix, sensor = status.info && status.info.sensor_size;
-  if (fix && fix.found && sensor && Date.now() / 1000 - fix.frame.wall_time < 30) {
-    // The image covers the whole sensor in both views (full-sensor px → canvas px).
-    // Flipped like the image, so the box stays on the star.
-    let x = fix.x / sensor[0] * w, y = fix.y / sensor[1] * h; const r = 12 * px;
-    if (fx) x = w - x;
-    if (fy) y = h - y;
-    g.strokeStyle = "#0f0"; g.strokeRect(x - r, y - r, 2 * r, 2 * r);
-  }
-  const t = new Date(p.wall * 1000), pad = n => String(n).padStart(2, "0");
-  const age = p.arrived - p.wall;
-  frameInfo = {seq: p.seq, age};
-  const text = `#${p.seq} ${pad(t.getHours())}:${pad(t.getMinutes())}:${pad(t.getSeconds())}.${Math.floor(t.getMilliseconds() / 100)}  age ${age.toFixed(2)} s`;
-  g.font = `${12 * px}px ui-monospace, monospace`;
-  const tw = g.measureText(text).width;
-  g.fillStyle = "rgba(0,0,0,.7)"; g.fillRect(0, h - 18 * px, tw + 10 * px, 18 * px);
-  g.fillStyle = "#fff"; g.fillText(text, 5 * px, h - 5 * px);
-}
-runStream();
+// ---- Stream: RS.runStream reads /stream, RS.drawFrame draws each frame and overlays ----
+let frameInfo = null;               // the shown frame's seq and age (Status list)
+RS.runStream({
+  onFrame: (bmp, p) => {
+    const age = RS.drawFrame($("screen"), bmp, p, {settings, status, flipX: $("flip_x").checked,
+                                                   flipY: $("flip_y").checked});
+    frameInfo = {seq: p.seq, age};
+  },
+  onFlowing: () => { $("client_error").textContent = ""; },
+  onError: logError,
+});
 
 async function poll() {
   try {
@@ -498,61 +426,31 @@ $("os_upgrade_btn").addEventListener("click", async () => {
 });
 pollUpgrade();
 
+// ---- Network panel (RS.networkPanel: GET /api/network, POST /api/network/switch) ----
+RS.networkPanel({box: $("net_box"), cur: $("net_cur"), btns: $("net_btns"), msg: $("net_msg")}, "/", "device");
+
 // ---- Mount panel (shown when the server has --mount) ----
-// Hold a button (or an arrow key) to move; release stops. While held, a jog heartbeat
-// goes out every 200 ms; the server stops an axis whose heartbeat is 0.6 s old, so a
-// closed tab or dropped network also stops it. Speed is per page, default from the
-// server (the fast end), clamped by the server to each axis's maximum.
-const held = {};                    // axis -> {dir, timer}
+// Hold a pad button (or an arrow key) to move; release stops: RS.makeJog, which has
+// the safety rules (200 ms heartbeats, the server's 0.6 s dead man, stop on leaving the
+// page). Speed is per page, default from the server (the fast end), clamped by the
+// server to each axis's maximum.
 let mountMax = null;
-async function mpost(path, body) {
-  const r = await fetch(path, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body || {})});
-  const j = await r.json();
-  if (!r.ok) throw new Error(j.error);
-  return j;
-}
-function jogStart(axis, dir) {
-  if (held[axis] && held[axis].dir === dir) return;
-  if (held[axis]) clearInterval(held[axis].timer);
-  const beat = () => mpost("/api/mount/jog", {axis, direction: dir, speed: Number($("m_speed").value)})
-    .then(s => { $("m_set_error").textContent = ""; showMount(s); })
-    .catch(e => { $("m_set_error").textContent = "move refused: " + e.message; });
-  beat();
-  held[axis] = {dir, timer: setInterval(beat, 200)};
-  markHeld();
-}
-function jogStop(axis) {
-  if (!held[axis]) return;
-  clearInterval(held[axis].timer); delete held[axis]; markHeld();
-  mpost("/api/mount/stop", {axis}).catch(e => { $("m_set_error").textContent = "stop: " + e.message; });
-}
-function stopAll() {
-  for (const a in held) { clearInterval(held[a].timer); delete held[a]; }
-  markHeld();
-  mpost("/api/mount/stop", {}).catch(e => { $("m_set_error").textContent = "stop: " + e.message; });
-}
-function markHeld() {
-  for (const b of document.querySelectorAll(".pad button[data-axis]"))
-    b.classList.toggle("held", !!held[b.dataset.axis] && held[b.dataset.axis].dir === Number(b.dataset.dir));
-}
-for (const b of document.querySelectorAll(".pad button[data-axis]")) {
-  const axis = b.dataset.axis, dir = Number(b.dataset.dir);
-  b.addEventListener("pointerdown", e => { b.setPointerCapture(e.pointerId); jogStart(axis, dir); });
-  for (const ev of ["pointerup", "pointercancel", "lostpointercapture"])
-    b.addEventListener(ev, () => { if (held[axis] && held[axis].dir === dir) jogStop(axis); });
-}
-$("m_stop").addEventListener("click", stopAll);
-window.addEventListener("blur", () => { if (Object.keys(held).length) stopAll(); });
-document.addEventListener("visibilitychange", () => { if (document.hidden && Object.keys(held).length) stopAll(); });
+const mpost = RS.post;
+const jog = RS.makeJog({
+  buttons: document.querySelectorAll(".pad button[data-axis]"), stopBtn: $("m_stop"),
+  speed: () => $("m_speed").value, onStatus: showMount,
+  onError: text => { $("m_set_error").textContent = text; },
+});
+const stopAll = jog.stopAll;
 const KEYS = {ArrowUp: ["alt", 1], ArrowDown: ["alt", -1], ArrowLeft: ["az", -1], ArrowRight: ["az", 1]};
 document.addEventListener("keydown", e => {
   if ($("mount").hidden || ["INPUT", "SELECT"].includes(e.target.tagName)) return;
   if (e.key === " " || e.key === "Escape") { e.preventDefault(); stopAll(); return; }
   const k = KEYS[e.key]; if (!k) return;
-  e.preventDefault(); if (!e.repeat) jogStart(k[0], k[1]);
+  e.preventDefault(); if (!e.repeat) jog.start(k[0], k[1]);
 });
 document.addEventListener("keyup", e => {
-  const k = KEYS[e.key]; if (k && held[k[0]] && held[k[0]].dir === k[1]) jogStop(k[0]);
+  const k = KEYS[e.key]; if (k && jog.held[k[0]] && jog.held[k[0]].dir === k[1]) jog.stop(k[0]);
 });
 $("m_preset").addEventListener("change", e => {
   const v = e.target.value; if (!v) return;
@@ -573,9 +471,7 @@ $("m_cal").addEventListener("click", async () => {
 // (POST /api/mount/clear_events; later events still show). Current conditions (camera
 // capture error, mount error, calibration hint, OS reminder) are rewritten by the next
 // poll and stay until they end.
-const msgLines = [...document.querySelectorAll("#messages .err")];
-const showMessages = () => { $("messages").hidden = msgLines.every(el => !el.textContent); };
-new MutationObserver(showMessages).observe($("messages"), {childList: true, characterData: true, subtree: true});
+RS.watchMessages($("messages"), [...document.querySelectorAll("#messages .err")]);
 $("msg_clear").addEventListener("click", async () => {
   for (const id of ["m_set_error", "set_error", "client_error"]) $(id).textContent = "";
   if (!mountOn) return;
@@ -593,13 +489,10 @@ function showMount(m) {
   if (v.az || v.alt) st["moving °/s"] = `az ${fmt(v.az, 3)}, alt ${fmt(v.alt, 3)}`;
   if (m.goto && m.goto.state !== "idle") st.goto = gotoText(m.goto, m.goto_window);
   list($("m_status"), st);
-  // Header chip: one word for the mount's state.
-  const [word, bad] = !m.connected ? ["not connected", true] : m.error ? ["fault", true]
-    : m.busy ? [m.busy + "…", false] : m.calibrated === false ? ["not calibrated", true] : ["ready", false];
+  // Header chip: one word for the mount's state (RS.mountState), and the calibration hint.
+  const {word, bad, hint} = RS.mountState(m);
   $("chip_mount").textContent = "mount " + word;
   $("chip_mount").className = "chip " + (bad ? "bad" : "ok");
-  const hint = m.calibrated === false
-    ? "mount: encoders not calibrated. Click Calibrate encoders (needed after every mount power-up; moves are refused until then)." : "";
   $("m_error").textContent = [hint, m.error && "mount: " + m.error, ...(m.events || [])].filter(Boolean).join("\n");
 }
 function gotoText(g, w) {
@@ -610,49 +503,21 @@ function gotoText(g, w) {
   return `${g.state}${ph}${t}${g.message ? ": " + g.message : ""}${a}`;
 }
 // ---- Tube IMU readout (top band; shown when status.imu) ----
-// Polls /api/imu (passive, new samples only) every 0.5 s and keeps the last ~10 s.
-// Board frame, uncalibrated. Lines: tilt change = angle between the gravity vector now
-// (mean of the last 0.5 s) and the reference (set by "zero", or the first reading), in
-// arcmin; rotation = gyro magnitude minus the 10 s mean (a rough bias), °/s; last bump =
-// when that rate last exceeded IMU_BUMP_DPS and its peak (bumps can shift the pointing
-// with no encoder change: hardware_findings.md, 2026-12-03); |a| = gravity magnitude.
-const IMU_BUMP_DPS = 4;
-let imuSeq = null, imuRows = [], imuCols = null, imuRef = null, imuBump = null;
+// Polls /api/imu (passive, new samples only) every 0.5 s; RS.imuTracker keeps the last
+// ~10 s and computes tilt change (arcmin, since "zero" or the first reading), rotation
+// rate, the last bump (> RS.IMU_BUMP_DPS) and |a|. Board frame, uncalibrated.
+const imu = RS.imuTracker();
 async function pollImu() {
   if ($("imu_box").hidden) return;
   try {
-    const j = await (await fetch("/api/imu?passive=1" + (imuSeq != null ? `&after=${imuSeq}` : ""))).json();
+    const j = await (await fetch("/api/imu?passive=1" + (imu.lastSeq != null ? `&after=${imu.lastSeq}` : ""))).json();
     if (!j.available) { list($("imu_status"), {error: j.error || "unavailable"}); return; }
-    imuCols = Object.fromEntries(j.columns.map((n, i) => [n, i]));
-    const c = imuCols, rows = j.samples || [];
-    if (rows.length) imuSeq = rows[rows.length - 1][c.seq];
-    imuRows = imuRows.concat(rows).slice(-200);
-    if (imuRows.length < 10) return;
-    const mean = (rs, k) => rs.reduce((t, r) => t + r[c[k]], 0) / rs.length;
-    const G = ["gx", "gy", "gz"], A = ["ax", "ay", "az"];
-    const bias = G.map(k => mean(imuRows, k));
-    const rate = r => Math.hypot(...G.map((k, i) => r[c[k]] - bias[i]));
-    for (const r of rows) {
-      const w = rate(r);
-      if (w > IMU_BUMP_DPS) {
-        const recent = imuBump && Date.now() - imuBump.t < 1000;
-        imuBump = {t: Date.now(), peak: recent ? Math.max(imuBump.peak, w) : w};
-      }
-    }
-    const a = A.map(k => mean(imuRows.slice(-10), k));
-    if (!imuRef) imuRef = a;
-    const dot = a.reduce((t, v, i) => t + v * imuRef[i], 0) / (Math.hypot(...a) * Math.hypot(...imuRef));
-    const tilt = Math.acos(Math.min(1, Math.max(-1, dot))) * 180 / Math.PI * 60;
-    list($("imu_status"), {
-      "tilt change ′": tilt.toFixed(1),
-      "rotation °/s": rate(imuRows[imuRows.length - 1]).toFixed(2),
-      "last bump": imuBump ? `${Math.round((Date.now() - imuBump.t) / 1000)} s ago, ${imuBump.peak.toFixed(1)} °/s` : "–",
-      "|a| g": Math.hypot(...a).toFixed(3),
-    });
+    const r = imu.add(j);
+    if (r) list($("imu_status"), RS.imuRows(r));
   } catch (e) { list($("imu_status"), {error: String(e)}); }
 }
 setInterval(pollImu, 500);
-$("imu_zero").addEventListener("click", () => { imuRef = null; imuBump = null; pollImu(); });
+$("imu_zero").addEventListener("click", () => { imu.zero(); pollImu(); });
 
 // ---- Image size: as large as fits below the top band, beside the camera column ----
 // Frames are 4:3 in both views. Re-run on window resize and whenever the band (mount,

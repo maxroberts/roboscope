@@ -333,6 +333,24 @@ Open:
    would not help main-tube focus. That needs a motor on the 102's focuser knob, or a
    focuser that the handbox's `:F` commands drive through the AUX port [2]. I haven't
    checked which focusers fit the 102. Revisit at Stage 5.
+5. **TODO: retest battery power when the new short cables arrive.** On the LM2596
+   12 V→5 V module (Tekivi SJ-LED-DC-DC) at 5.5 V with the old long cable, the 3B+ had
+   under-voltage under full CPU load with the camera streaming, though idle, streaming
+   and small gotos were clean (hardware_findings.md, 2026-12-04). With the short cable:
+   repeat the CPU-load phase (no motion needed) while reading the converter's display
+   and the bench supply's current. Then try 5.25 V, and settle on the voltage.
+6. **TODO (low priority): a real-time clock.** Neither the 3B+ nor the Zero W has an RTC
+   (no /sys/class/rtc device, checked 2026-12-04; the battery connector and built-in
+   RTC came with the Pi 5). Done 2026-12-04: the Zero takes its time from the 3B+ over
+   the USB link (chrony on the 3B+), and the 3B+ restores its last saved time at boot
+   (fake-hwclock) and syncs over home Wi-Fi or the phone hotspot. Still open: with no
+   internet at all both Pis run on the 3B+'s saved time (consistent, but drifting
+   from true time), and the Zero's clock can step once it syncs after boot (IMU
+   timestamps). Option: an I2C RTC module on the 3B+ (e.g. a DS3231 board; check its
+   datasheet for whether it charges its coin cell before fitting a battery). Raspberry Pi's Pi 5
+   guidance: rechargeable lithium-manganese cell; no lithium-ion
+   (https://www.raspberrypi.com/documentation/computers/raspberry-pi.html, "Real Time
+   Clock (RTC)").
 
 ## References
 1. Meade, *StarNavigator NG Series Instruction Manual* (2016). Local:

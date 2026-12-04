@@ -36,7 +36,14 @@ Details:
     (`wait_for_upstream`) before it opens the mount, because opening the port resets the
     Uno and a crash-looping hub reset it repeatedly while the motor boards booted.
     Clients reach the hub (or any of these) locally or through an SSH tunnel
-    (`client.connect`, `scripts/camera_view.py`). SSH keys are the only access control.
+    (`client.connect`, `scripts/camera_view.py`). The 3B+'s hub also listens on its
+    networks (its unit passes `--host 0.0.0.0`, and port 80 is redirected to it), so
+    browsers open http://roboscope.local/ directly: no login there, by the user's
+    choice (2026-12-04); elsewhere SSH keys are the only access control.
+    With `--network auto` (the hub's unit), the page's Network panel shows the 3B+'s
+    Wi-Fi and switches between its saved networks (network.WifiNetwork, through the
+    passwordless roboscope-wifi helper); `--network sim` fakes that (FakeNetwork);
+    off by default.
 
     Threads:
       - Capture thread: the only code that touches the source. It applies pending
@@ -64,6 +71,9 @@ Details:
 
     HTTP API (JSON unless noted):
       GET  /                     the browser UI (static/index.html)
+      GET  /m                    the phone version of it (static/mobile.html; phones
+                                 opening "/" are sent here)
+      GET  /common.js            code shared by both pages (static/common.js)
       GET  /stream               multipart MJPEG preview (fast view: the camera's JPEGs;
                                  raw view: stretched here; no overlays). Each part
                                  carries X-Seq, X-Wall-Time (capture time, camera Pi's
@@ -99,6 +109,13 @@ Details:
                                  /api/mount's "goto" for the outcome. 400 if outside
                                  the travel window. A jog, stop or calibrate cancels it.
                                  Mount refusals and faults → 409 with "error".
+      GET  /api/network          Wi-Fi: active profile, SSID, address, saved profiles,
+                                 last switch (network.py); {"available": false}
+                                 without --network
+      POST /api/network/switch   {"profile": name}: switch Wi-Fi in the background,
+                                 back to the previous network if it doesn't come up
+                                 → {"started": name}; 400 unknown or already active,
+                                 409 refused (e.g. a switch already running)
       GET  /api/os_upgrade       {hostname: OS-upgrade state, log tail, days} for this
                                  Pi and (hub) the Zero; {} off a Pi (os_upgrade_state)
       POST /api/os_upgrade       start the OS upgrade on this Pi and (hub) the Zero, via
@@ -252,8 +269,11 @@ class CameraServer:
 
     def __init__(self, source, host: str = "127.0.0.1", port: int = PORT,
                  settings: CameraSettings | None = None, quality: int = 70, mount=None,
-                 imu=None):
+                 imu=None, network=None):
         self.source = source
+        # Optional Wi-Fi status and switching (network.WifiNetwork on the hub,
+        # FakeNetwork in the synthetic preview): serves /api/network*. None by default.
+        self.network = network
         # Optional tube IMU (imu.ImuSampler on the Zero, imu.RemoteImu on the hub):
         # serves /api/imu for the /imu page. None by default.
         self.imu = imu
@@ -696,6 +716,12 @@ def _make_handler(srv: CameraServer):
                 if url.path in ("/", "/index.html"):
                     self._send(200, (STATIC / "index.html").read_bytes(),
                                "text/html; charset=utf-8")
+                elif url.path in ("/m", "/m/", "/mobile.html"):
+                    self._send(200, (STATIC / "mobile.html").read_bytes(),
+                               "text/html; charset=utf-8")
+                elif url.path == "/common.js":
+                    self._send(200, (STATIC / "common.js").read_bytes(),
+                               "text/javascript; charset=utf-8")
                 elif url.path in ("/imu", "/imu.html"):
                     self._send(200, (STATIC / "imu.html").read_bytes(),
                                "text/html; charset=utf-8")
@@ -758,6 +784,9 @@ def _make_handler(srv: CameraServer):
                     self._json(srv.mount.status())
                 elif url.path == "/api/os_upgrade":
                     self._json(srv.os_upgrade())
+                elif url.path == "/api/network":
+                    self._json(srv.network.status() if srv.network is not None
+                               else {"available": False})
                 else:
                     self._json({"error": "not found"}, 404)
             except TimeoutError as e:
@@ -794,6 +823,8 @@ def _make_handler(srv: CameraServer):
                     self._json(m.goto(float(body["az"]), float(body["alt"])))
                 elif path == "/api/os_upgrade":
                     self._json(srv.start_os_upgrade())
+                elif path == "/api/network/switch" and srv.network is not None:
+                    self._json(srv.network.switch(str(body["profile"])))
                 else:
                     self._json({"error": "not found"}, 404)
             except (ValueError, TypeError, KeyError) as e:
@@ -935,7 +966,8 @@ def main(argv=None) -> None:
     p.add_argument("--remote-url", default="http://10.12.194.1:47623",
                    help="upstream camera server for --source remote (default: the Zero over USB)")
     p.add_argument("--host", default="127.0.0.1",
-                   help="bind address (default loopback; reach it via an SSH tunnel)")
+                   help="bind address (default loopback; reach it via an SSH tunnel; "
+                        "the 3B+'s hub uses 0.0.0.0 to serve the network directly)")
     p.add_argument("--port", type=int, default=PORT, help="0 picks a free port")
     p.add_argument("--quality", type=int, default=70,
                    help="preview JPEG quality, 0-100 (lower: less Pi CPU and Wi-Fi)")
@@ -946,6 +978,9 @@ def main(argv=None) -> None:
                    help="tube IMU: 'auto' samples the MinIMU-9 on I2C bus 1 (--source "
                         "pi), forwards the upstream's (remote) or simulates one "
                         "(synthetic); 'off' for none")
+    p.add_argument("--network", choices=("off", "auto", "sim"), default="off",
+                   help="Wi-Fi status and switching on the page: 'auto' on the 3B+ "
+                        "(nmcli + the roboscope-wifi helper), 'sim' fakes it, 'off'")
     p.add_argument("-v", "--verbose", action="store_true")
     a = p.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if a.verbose else logging.INFO,
@@ -968,8 +1003,11 @@ def main(argv=None) -> None:
     # Uno, and before this ordering the hub crash-looped while the Zero booted, resetting
     # the Uno ~8 times as the motor boards came up (hardware_findings.md, 2026-11-27).
     mount = make_mount(a.mount) if a.mount else None
+    from .network import FakeNetwork, WifiNetwork
+    network = {"auto": WifiNetwork, "sim": FakeNetwork}.get(a.network)
     srv = CameraServer(source, a.host, a.port, quality=a.quality, mount=mount,
-                       imu=make_imu(a.source, a.remote_url) if a.imu == "auto" else None).start()
+                       imu=make_imu(a.source, a.remote_url) if a.imu == "auto" else None,
+                       network=network() if network else None).start()
     try:
         while True:
             time.sleep(3600)

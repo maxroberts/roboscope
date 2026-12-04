@@ -28,6 +28,12 @@ Details:
         top) and the lens-shading choice.
         With `--mount /dev/ttyACM0` the UI also steers the mount
         (`roboscope.mount.jog`, imported only then, so the Zero never needs it).
+        The UI is two pages sharing `static/common.js`: the full page `/`
+        (`static/index.html`) and the phone page `/m` (`static/mobile.html`), where
+        phones are sent. With `--network auto` (the hub) the UI's Network panel shows the 3B+'s Wi-Fi
+        and switches between its saved networks (`network.py`; nmcli, plus the
+        passwordless roboscope-wifi helper, which returns to the previous network if
+        the new one doesn't come up).
       - **Tube IMU** (Pololu MinIMU-9 v3 on the Zero's I2C; `imu.py`): the Zero's
         server samples it at 20 Hz into a 120 s buffer and serves `/api/imu`; the hub
         forwards it; the page `/imu` (`static/imu.html`) plots accelerometer, gyro and

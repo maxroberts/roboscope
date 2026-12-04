@@ -38,6 +38,10 @@
 #        usr/local/lib/roboscope/usb-link-watchdog.sh, which reloads g_ether when the
 #        host stops reaching the Pi (a safety net; the one-way link it was written for
 #        is fixed by rule 87).
+#      - etc/systemd/timesyncd.conf.d/90-roboscope.conf: take the time from the host
+#        Pi (10.12.194.2, chrony) over the USB link first, then Debian's pool, so the
+#        clock is right away from home (no Wi-Fi network there). timesyncd is
+#        restarted here.
 #      - etc/NetworkManager/conf.d/90-roboscope-wifi-powersave.conf: Wi-Fi power save
 #        off (with it on, Wi-Fi pings averaged 1.6 s).
 #      - Faster boot: etc/rpi/swap.conf.d/90-roboscope.conf (zram only, no swap file),
@@ -131,6 +135,7 @@ for u in apt-daily apt-daily-upgrade man-db e2scrub_all fstrim dpkg-db-backup lo
     echo "  maintenance drop-in: $u.service"
 done
 systemctl daemon-reload
+systemctl restart systemd-timesyncd    # picks up its drop-in (time from the host Pi)
 
 echo "== sshd"
 if sshd -t; then

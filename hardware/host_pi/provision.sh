@@ -8,7 +8,8 @@
 # Idempotent: safe to re-run after any edit in the repo.
 #
 # What it does:
-#   1. Installs packages: unattended-upgrades, git, uhubctl (switches power to the
+#   1. Installs packages: chrony and fake-hwclock (time: see etc/chrony below),
+#      unattended-upgrades, git, uhubctl (switches power to the
 #      USB ports, which can power-cycle the camera Zero; see hardware/host_pi/README.md),
 #      avrdude (uploads firmware to the Uno, which is plugged in here;
 #      scripts/upload_firmware_host_pi.sh). Waits up to 15 min for the dpkg lock if
@@ -19,6 +20,9 @@
 #      - etc/apt/apt.conf.d/20auto-upgrades: automatic apt update and upgrade off (scripts/upgrade_pis.sh upgrades).
 #      - etc/update-motd.d/95-roboscope-upgrade-age + usr/local/lib/roboscope/
 #        upgrade-age.py: "N days since the last OS upgrade" at each SSH login.
+#      - usr/local/sbin/roboscope-wifi (mode 755): switch to a saved Wi-Fi network,
+#        back to the previous one if it doesn't come up; the telescope interface's
+#        Network panel. Plus /etc/sudoers.d/roboscope-wifi (as for the OS upgrade).
 #      - usr/local/sbin/roboscope-os-upgrade (mode 755): the OS upgrade itself, run by
 #        the telescope interface's button and scripts/upgrade_pis.sh. Plus
 #        /etc/sudoers.d/roboscope-os-upgrade (written here, not in rootfs, for the
@@ -33,6 +37,12 @@
 #        etc/cloud/cloud-init.disabled (cloud-init only matters on a fresh card).
 #      - etc/systemd/user/roboscope-camera.service: the camera hub, a user service for
 #        the login user (frames from the Zero over USB; preview, locate and UI here).
+#      - etc/chrony/conf.d/90-roboscope.conf: serve NTP to the camera Zero on the USB
+#        link (10.12.194.0/28), and keep serving at stratum 10 with no internet, so
+#        the Zero's clock follows the 3B+'s away from home. chrony is restarted here.
+#      - etc/systemd/system/roboscope-web-port80.service + usr/local/lib/roboscope/
+#        web-port80.nft: redirect port 80 to the hub (47623), so the telescope
+#        interface is at http://roboscope.local/. Enabled and restarted here.
 #      - etc/systemd/journald.conf.d/90-roboscope.conf: journal kept on the SD card
 #        (max 100 MB), so power events and unclean resets can be traced after a reboot.
 #      - OS maintenance yields to the telescope: usr/local/lib/roboscope/
@@ -47,8 +57,11 @@
 #   5. Brings the camera link up now if the Zero is plugged in.
 #   6. Moves the Wi-Fi connection out of netplan into a NetworkManager keyfile (same
 #      step as hardware/camera_pi/provision.sh; there it saved ~55 s of every boot),
-#      then gives Wi-Fi the fixed address WIFI_ADDRESS (192.168.0.197), whatever the
-#      board, from the next boot.
+#      then gives the home Wi-Fi profile(s) the fixed address WIFI_ADDRESS
+#      (192.168.0.197) and NetworkManager-managed IPv6 (method auto), whatever the
+#      board, from the next boot. Profiles named
+#      hotspot-* (a phone's hotspot, added by scripts/add_wifi_host_pi.sh with its own
+#      fixed address, 172.20.10.14, and a higher autoconnect priority) are left alone.
 #   7. For the login user ($SUDO_USER, normally max): installs uv (official installer,
 #      into ~/.local/bin) if missing, creates an SSH key (~/.ssh/id_ed25519) if missing
 #      (deploy_host_pi.sh then authorizes it on the camera Zero), turns on linger and
@@ -69,7 +82,11 @@ WIFI_GATEWAY=192.168.0.1
 echo "== packages"
 # Wait up to 15 min for the dpkg lock: maintenance (e.g. unattended-upgrade) may be
 # running, often just after boot while the camera is idle.
-apt-get -o DPkg::Lock::Timeout=900 install -y -q --no-install-recommends unattended-upgrades git uhubctl avrdude >/dev/null
+# chrony (replaces systemd-timesyncd: apt removes it) serves the camera Zero's time over
+# the USB link; fake-hwclock restores the last saved time at boot (no RTC), which
+# timesyncd's clock file did before.
+apt-get -o DPkg::Lock::Timeout=900 install -y -q --no-install-recommends unattended-upgrades git uhubctl avrdude \
+    chrony fake-hwclock >/dev/null
 
 echo "== config files"
 # Files are listed relative to rootfs/ and installed at the same path under /.
@@ -78,23 +95,28 @@ echo "== config files"
     case "$f" in
         */NetworkManager/system-connections/*) mode=600 ;;
         */update-motd.d/*) mode=755 ;;                 # run at each SSH login
-        */sbin/*) mode=755 ;;                          # roboscope-os-upgrade
+        */sbin/*) mode=755 ;;                 # roboscope-os-upgrade, roboscope-wifi
     esac
     install -D -o root -g root -m "$mode" "rootfs/$f" "/${f#./}"
     echo "  /${f#./}"
 done
-# The login user may run roboscope-os-upgrade (and only that) as root without a
-# password: the telescope interface's upgrade button and upgrade_pis.sh use it. Checked with
-# visudo before it goes live, since a broken sudoers file would lock out sudo.
-rule="$PI_USER ALL=(root) NOPASSWD: /usr/local/sbin/roboscope-os-upgrade"
-printf '# Deployed by roboscope provision.sh; edit it there.\n%s\n' "$rule" > /etc/sudoers.d/.roboscope-os-upgrade.new
-if visudo -cqf /etc/sudoers.d/.roboscope-os-upgrade.new; then
-    install -o root -g root -m 440 /etc/sudoers.d/.roboscope-os-upgrade.new /etc/sudoers.d/roboscope-os-upgrade
-    echo "  /etc/sudoers.d/roboscope-os-upgrade"
-else
-    echo "sudoers rule invalid; not installed" >&2
-fi
-rm -f /etc/sudoers.d/.roboscope-os-upgrade.new
+# The login user may run roboscope-os-upgrade and roboscope-wifi (and only those) as
+# root without a password: the telescope interface's Upgrade OS button and
+# upgrade_pis.sh use the first, its Network panel the second (switch to a saved Wi-Fi
+# network). One sudoers file each, checked with visudo before it goes live, since a
+# broken sudoers file would lock out sudo.
+for cmd in roboscope-os-upgrade roboscope-wifi; do
+    rule="$PI_USER ALL=(root) NOPASSWD: /usr/local/sbin/$cmd"
+    tmp=/etc/sudoers.d/.$cmd.new
+    printf '# Deployed by roboscope provision.sh; edit it there.\n%s\n' "$rule" > "$tmp"
+    if visudo -cqf "$tmp"; then
+        install -o root -g root -m 440 "$tmp" "/etc/sudoers.d/$cmd"
+        echo "  /etc/sudoers.d/$cmd"
+    else
+        echo "sudoers rule for $cmd invalid; not installed" >&2
+    fi
+    rm -f "$tmp"
+done
 # OS maintenance yields to the telescope (usr/local/lib/roboscope/maintenance-dropin.conf
 # and maintenance-ok.py): link the drop-in into each maintenance unit present here.
 # Linked before the daemon-reload below, which picks them up.
@@ -107,6 +129,10 @@ for u in apt-daily apt-daily-upgrade man-db e2scrub_all fstrim dpkg-db-backup lo
 done
 systemctl daemon-reload
 systemctl restart systemd-journald             # picks up the journald drop-in
+systemctl restart chrony                       # picks up its drop-in (serve the Zero)
+# Port 80 -> the hub's 47623 (http://roboscope.local/); restart reloads the rule file.
+systemctl enable roboscope-web-port80.service 2>&1 | grep -v "^Created symlink" || true
+systemctl restart roboscope-web-port80.service
 journalctl --flush                             # move this boot's RAM journal to disk
 
 echo "== sshd"
@@ -169,18 +195,29 @@ shopt -u nullglob
 echo "== Wi-Fi: fixed address $WIFI_ADDRESS"
 # A fixed LAN address, independent of the board. The router's DHCP reservations follow
 # the Wi-Fi MAC, so a replacement board came up at a new address (2026-12-01). Set on
-# every Wi-Fi profile (gateway and DNS: the router). It takes effect at the next
+# every Wi-Fi profile except hotspot-* ones (gateway and DNS: the router; a hotspot is
+# a different network, and add_wifi_host_pi.sh gives it its own fixed address). It takes effect at the next
 # connection, i.e. after the reboot this asks for, so the SSH session running this
 # deploy isn't cut. The address must stay outside other devices' use: keep it reserved
 # (or outside the DHCP pool) on the router.
 wifi_changed=0
 while IFS=: read -r name type; do
     [ "$type" = 802-11-wireless ] || continue
+    case "$name" in hotspot-*) continue;; esac    # own address: add_wifi_host_pi.sh
     if [ "$(nmcli -g ipv4.method connection show "$name")" != manual ] \
        || [ "$(nmcli -g ipv4.addresses connection show "$name")" != "$WIFI_ADDRESS" ]; then
         nmcli connection modify "$name" ipv4.method manual ipv4.addresses "$WIFI_ADDRESS" \
             ipv4.gateway "$WIFI_GATEWAY" ipv4.dns "$WIFI_GATEWAY"
         echo "  $name: $WIFI_ADDRESS from the next connection"
+        wifi_changed=1
+    fi
+    # IPv6 managed by NetworkManager (method auto), as on hotspot profiles. The
+    # Imager's profile had "ignore" (the kernel's own autoconfiguration), and after a
+    # switch to a hotspot and back that left wlan0 with no IPv6 at all: roboscope.local
+    # then had no AAAA record and macOS waited 5 s for one on every lookup (2026-12-04).
+    if [ "$(nmcli -g ipv6.method connection show "$name")" != auto ]; then
+        nmcli connection modify "$name" ipv6.method auto
+        echo "  $name: IPv6 auto from the next connection"
         wifi_changed=1
     fi
 done < <(nmcli -t -f NAME,TYPE connection show)

@@ -1,0 +1,17 @@
+# Loads the port 80 -> 47623 redirect for the telescope interface
+# (/usr/local/lib/roboscope/web-port80.nft). Stopping it removes the redirect.
+# Enabled and (re)started by hardware/host_pi/provision.sh.
+# Deployed from the roboscope repo (hardware/host_pi/rootfs); edit it there, not on the Pi.
+[Unit]
+Description=roboscope: redirect port 80 to the telescope interface (47623)
+# Debian's nftables.service (if ever enabled) flushes the whole ruleset; load after it.
+After=nftables.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /usr/local/lib/roboscope/web-port80.nft
+ExecStop=/usr/sbin/nft destroy table ip roboscope_web
+
+[Install]
+WantedBy=multi-user.target

@@ -9,7 +9,7 @@ Details:
       - freshness: after the star moves or the exposure changes, the next locate
         reflects it;
       - settings validation and clamping;
-      - the browser endpoints (page, snapshot, MJPEG stream, whose parts carry
+      - the browser endpoints (page, the phone page /m, their shared /common.js, snapshot, MJPEG stream, whose parts carry
         X-Seq, X-Wall-Time and the other frame headers), in both views; the octet-
         labelled stream the page reads; browser errors reaching the log (rate-limited)
         and stream open/close logging;
@@ -102,6 +102,12 @@ def test_browser_endpoints(cam):
     client.locate()
     page = urllib.request.urlopen(base + "/").read()
     assert b"roboscope telescope interface" in page
+    phone = urllib.request.urlopen(base + "/m").read()              # the phone page
+    assert b"telescope interface for phones" in phone and b'src="/common.js"' in phone
+    assert b'src="/common.js"' in page
+    with urllib.request.urlopen(base + "/common.js") as r:            # shared by both
+        assert r.headers["Content-Type"].startswith("text/javascript")
+        assert b"/api/mount/jog" in r.read()
     snap = urllib.request.urlopen(base + "/snapshot.jpg").read()
     assert snap[:2] == b"\xff\xd8"                # JPEG magic
     with urllib.request.urlopen(base + "/stream", timeout=10) as r:

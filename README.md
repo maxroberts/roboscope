@@ -67,8 +67,15 @@ with Mount.connect("/dev/tty.usbserial-XXXX") as m:
 ```
 
 The telescope interface (camera live view and settings, mount steering and gotos, Pi
-status and OS upgrades) in the browser, through an SSH tunnel to the camera hub
-on the host Pi (3B+), which gets frames from the camera Zero over USB. Its Mount panel
+status and OS upgrades) is served by the camera hub on the host Pi (3B+), which gets
+frames from the camera Zero over USB. Open **http://roboscope.local/** from a laptop
+or phone on the same network as the 3B+ (home Wi-Fi: also http://192.168.0.197/;
+phone hotspot: http://172.20.10.14/). Phones get a phone layout, `/m`
+(`static/mobile.html`; "full page" switches back); both pages share
+`static/common.js`. No script or tunnel is needed, and there is no
+login: anyone on that network can use the page and steer the mount (the user's choice,
+2026-12-04). The scripts below reach it instead through an SSH tunnel from this
+machine. Its Mount panel
 steers the telescope: hold ▲▼◀▶ (or the arrow keys) to move, release to stop. The
 tube IMU's live plots are at `/imu` on the same address. Both scripts share the page
 on the LAN by default and open it at this machine's LAN address (e.g.
@@ -82,13 +89,14 @@ scripts/camera_view_via_host.sh                  # same, plain ssh, shared: open
 scripts/deploy_camera_pi.sh <Zero IP>            # push Zero config + camera server
 scripts/deploy_host_pi.sh --code-only <3B+ IP>   # push code to the 3B+, restart the hub
 scripts/upgrade_pis.sh <3B+ IP>                  # OS upgrade on both Pis (or the page's Upgrade OS button)
+scripts/add_wifi_host_pi.sh <3B+ IP>             # add a phone hotspot to the 3B+, preferred over home Wi-Fi
 ```
 
 ### Sudo on the Pis
 Both Pis use SSH keys only, and their sudo password (the same on both) is never stored in
 the repo or in any file. It is needed in two ways:
 - **Provisioning** (`deploy_camera_pi.sh`, `deploy_host_pi.sh` without `--code-only`,
-  `flat_field_run.sh`): each asks for the password once at a terminal, or reads it from
+  `flat_field_run.sh`, `add_wifi_host_pi.sh`): each asks for the password once at a terminal, or reads it from
   stdin when not run from one, and passes it to `sudo -S` over SSH.
 - **OS upgrades need no password.** Provisioning installs `/usr/local/sbin/roboscope-os-upgrade`
   and a sudoers rule (`/etc/sudoers.d/roboscope-os-upgrade`) that lets the login user run
@@ -219,11 +227,15 @@ steered, and the page's Stop cancels them.
       through; in the raw view it fetches at the preview's size and rate
       (`preview_size`, with measured per-size fps limits) and renders the preview.
       Either way it finds the star
-      (`starfind.py`, numpy only) and serves the UI. Loopback only. With `--mount` it
+      (`starfind.py`, numpy only) and serves the UI on all its IPv4 addresses, port
+      47623, with port 80 redirected to it (http://roboscope.local/; no login). With `--mount` it
       also serves `/api/mount*` for the page's Mount panel and for gotos
       (`mount/jog.py`, `mount/goto.py`), and holds the Uno's serial port while it
-      runs.
-  - Clients use the hub: `CameraClient` (`client.py`), whose `locate()` is
+      runs. With `--network auto` the page's Network panel shows the 3B+'s Wi-Fi and
+      switches between home and the phone hotspot (`network.py`; the switch runs in
+      the root helper `roboscope-wifi`, which returns to the previous network if the
+      new one doesn't come up within 30 s).
+  - Clients use the hub: browsers directly (http://roboscope.local/), `CameraClient` (`client.py`), whose `locate()` is
     `AlignmentSession`'s star finder (`connect()`: direct on the 3B+, SSH tunnel to
     `roboscope.local` elsewhere), and `scripts/camera_view.py` /
     `camera_view_via_host.sh` for the browser. Both share their tunnel on the LAN
@@ -295,7 +307,12 @@ steered, and the page's Stop cancels them.
   `provision.sh` are applied by `scripts/deploy_host_pi.sh`:
   - key-only SSH, no automatic upgrades (Upgrade OS button or `scripts/upgrade_pis.sh`), Bluetooth off and
     boot trims;
-  - a static address on the camera link;
+  - a static address on the camera link, and a fixed home Wi-Fi address (192.168.0.197);
+    phone-hotspot profiles added by `scripts/add_wifi_host_pi.sh` get 172.20.10.14 and
+    are preferred over home (hardware/host_pi/README.md);
+  - time: chrony (synced over its Wi-Fi) serves the Zero over the USB link, and
+    fake-hwclock keeps the last time across boots (no RTC); the Zero's timesyncd asks
+    the 3B+ first (hardware/camera_pi), so both clocks are right away from home;
   - uv, and an SSH key authorized on the Zero;
   - the camera hub, a user service (`roboscope.camera.server --source remote`).
 
@@ -320,6 +337,9 @@ steered, and the page's Stop cancels them.
   - `wiring_imu_zero.md`: MinIMU-9 v3 ↔ camera Zero I2C wiring, with Pololu's board
     schematic (`minimu-9-v3-schematic-diagram.pdf`) and ST's datasheets for its two
     chips (`LSM303D-datasheet.pdf`, `L3GD20H-datasheet.pdf`).
+  - `LM2596-datasheet.pdf`: TI's datasheet for the buck regulator on the Tekivi
+    SJ-LED-DC-DC module considered for running the Pis from the 12 V battery
+    (hardware_findings.md, 2026-12-04).
   - `camera_pi_state.md`: the camera Pi as found before its 2026-11-25 reinstall.
   - `hardware_plan_motor_controller.md`, `hardware_plan_alignment_camera.md`: hardware
     plans and shopping lists.

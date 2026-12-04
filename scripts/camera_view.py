@@ -11,8 +11,9 @@ Details:
     locate, and snapshot/raw downloads.
 
     `--synthetic` instead runs a local server with the simulated camera, a simulated
-    mount (the page's Mount panel then works against SimulatedController) and a
-    simulated IMU (the /imu page), for trying the UI without the Pis.
+    mount (the page's Mount panel then works against SimulatedController), a
+    simulated IMU (the /imu page) and a pretend Wi-Fi for the Network panel
+    (network.FakeNetwork), for trying the UI without the Pis.
 
     Shared on the LAN by default, like `scripts/camera_view_via_host.sh` (the same
     tunnel with plain ssh, for machines without the repo): the forward (or the synthetic
@@ -55,12 +56,13 @@ def main() -> None:
 
     # Fixed port by default, so the URL is the same every run; --port 0 picks a free one.
     if a.synthetic:
+        from roboscope.camera.network import FakeNetwork
         from roboscope.camera.server import CameraServer, make_imu, make_mount
         from roboscope.camera.sources import SyntheticSource
 
         srv = CameraServer(SyntheticSource(), bind, a.port,
                            mount=make_mount("sim"),
-                           imu=make_imu("synthetic", "")).start()
+                           imu=make_imu("synthetic", ""), network=FakeNetwork()).start()
         port, closer = srv.address[1], srv.stop
     else:
         tunnel = SshTunnel(a.host, a.user, local_port=a.port, bind=bind)
