@@ -1640,3 +1640,18 @@ messages:
   the 1.5 s coast grace. All finished (final errors ≤ 0.008°), **no events of any
   kind** (so coast after a stop raises no false bump or glitch), `get_throttled` 0x0.
   The glitch, bump and cleared reports themselves haven't occurred on hardware yet.
+- **Flat field re-measured on a grey overcast sky** (16:15–16:25; the user
+  pointed the scope at plain grey sky and offered it for calibration). scripts/flat_field_run.sh: 16
+  positions, all captured; mount returned to within 0.003°. The light faded during the
+  run (exposure at gain 1 rose from 320 to 770 ms). Fit (scripts/flat_field_fit.py,
+  data/flat_field_20261203, not committed): R/G edge/centre **1.260**, B/G **1.134**;
+  fit rms 0.6% / 0.5%; per-capture scatter 0.1% / 0.2%, a tenth of the 2026-11-29 run
+  on a tree through a window (1.306 / 1.372, scatter 1.8% / 3.7%).
+  - Red agrees with 2026-11-29 within 4%; blue differs a lot (1.37 vs 1.13). Either the
+    blue shading depends on the light's spectrum (foliage vs grey sky), or the textured
+    green scene biased the earlier blue fit. Not settled; a repeat on another sky (or
+    with a known light source) would tell.
+  - The new table replaced lens_shading_ng102.json and was deployed to both Pis. On the
+    same sky, fast view, corner/centre colour ratios went from up to 5% off (bottom
+    corners greenish) to within 1–2% (rough: JPEGs near white). Recorded in
+    hardware_calibration.json (cameras.narrow.colour_shading_*).
