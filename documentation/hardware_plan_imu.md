@@ -16,6 +16,10 @@ the Zero reads it at 20 Hz and the hub's `/imu` page shows it. First bench readi
 (uncalibrated: |a| = 1.023 g, gyro bias up to 2.6 °/s) are in
 [hardware_findings.md](hardware_findings.md), 2026-12-01. Next: step 2, the
 accelerometer calibration.
+**Update (2026-12-03):** moved to the original Zero W (same SD card) with the camera
+reconnected, and mounted on the tube with the camera; nudge tests on the tube showed
+bumps tilting the pointing by up to ~0.24° without any encoder change
+(hardware_findings.md, 2026-12-03). Step 2 is still next.
 It replaces the Adafruit LSM6DSOX listed in
 [hardware_plan_alignment_camera.md](hardware_plan_alignment_camera.md).
 

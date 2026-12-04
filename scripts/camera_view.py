@@ -1,9 +1,11 @@
 """Open the telescope interface (camera view, mount, Pi status) in a browser, through an SSH tunnel.
 
 Details:
-    The camera hub (roboscope.camera.server with --source remote, running on the host
-    Pi as roboscope-camera.service) only listens on the 3B+'s loopback. This script
-    opens an SSH port forward to it (`-L 0.0.0.0:47623:127.0.0.1:47623
+    Usually not needed any more: the camera hub (roboscope.camera.server with --source
+    remote, the host Pi's roboscope-camera.service) serves the network itself at
+    http://roboscope.local/ (since 2026-12-04). This script is the SSH route, for when
+    only SSH reaches the 3B+, and the way to run the synthetic preview. It opens an SSH
+    port forward to the hub (`-L 0.0.0.0:47623:127.0.0.1:47623
     max@roboscope.local`, key auth; the local port can be changed with `--port`), prints
     and opens the page's URL, and keeps the tunnel up until Ctrl-C. `--host` reaches
     another server instead, e.g. the Zero's own (`--host roboscopeCam.local`) for

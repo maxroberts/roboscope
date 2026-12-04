@@ -4,10 +4,12 @@ The Raspberry Pi 3B+ that runs roboscope at the telescope (hostname `roboscope`,
 as `roboscope.local`). It drives the Arduino motor controller over USB serial, and it
 runs the **camera hub**: it takes frames from the camera Pi Zero over the Zero's USB
 gadget link (by default the Zero's hardware-encoded JPEG stream, passed through; raw
-frames for locate and the raw view), runs locate and serves the camera UI, whose
-Mount panel steers the telescope through the Uno. The hub also runs scripted gotos
-(`POST /api/mount/goto`, used by `align.HubMount`) within ±10° of where the page last
-steered. This folder is the source of
+frames for locate and the raw view), runs locate and serves the telescope interface
+at http://roboscope.local/ (phones: `/m`), whose Mount panel steers the telescope
+through the Uno and whose Network panel moves the Pi between home Wi-Fi and the phone
+hotspot. The hub also runs scripted gotos (`POST /api/mount/goto`, used by
+`align.HubMount`) within ±10° of where the page last steered. It also serves the camera
+Zero's clock (chrony) over the USB link. This folder is the source of
 truth for its setup: a freshly flashed card plus `scripts/deploy_host_pi.sh` should
 reproduce it. Don't edit config on the Pi directly; edit it here and redeploy.
 
@@ -80,8 +82,10 @@ when it appears" logic is needed.
    the 3B+'s sudo password.
 4. Reboot if it prints `REBOOT NEEDED`. From then on Wi-Fi uses the fixed address
    192.168.0.197 (`WIFI_ADDRESS` in provision.sh), whatever the board.
+5. For use away from home: `scripts/add_wifi_host_pi.sh <3B+ IP>` adds the phone
+   hotspot (see "Phone hotspot" above).
 
-## Current state (2026-11-26)
+## Current state (2026-11-26, updated 2026-12-04)
 - Raspberry Pi OS Lite 64-bit, Trixie, kernel 6.18.50+rpt-rpi-v8. SD card: the
   32 GB "test" card (checked with f3; slow writes; see
   `documentation/hardware_findings.md`).
@@ -99,10 +103,14 @@ when it appears" logic is needed.
   (`-l 1-1.1 -p 3`) doesn't actually cut the power.
 - `uv run pytest` passes here: the full suite takes ~5 min, against ~26 s on the Mac.
 - **Camera hub:** check it with `systemctl --user status roboscope-camera` and
-  `journalctl --user -u roboscope-camera`. On this Pi, `roboscope.camera.connect()`
-  goes to it directly. From other machines, use `scripts/camera_view_via_host.sh` or
-  `camera_view.py`, which need an SSH key on this Pi only. The shell script shares its
-  tunnel on the LAN by default, so further computers need no key, just the printed URL.
+  `journalctl --user -u roboscope-camera`. Browsers open http://roboscope.local/
+  (phones get `/m`) on home Wi-Fi or the phone hotspot; no key or script needed, and
+  no login. On this Pi, `roboscope.camera.connect()` goes to it directly; elsewhere it
+  and the SSH-route scripts (`camera_view_via_host.sh`, `camera_view.py`) tunnel in.
+- Listening: SSH (22), mDNS (5353), the hub (47623, all addresses; port 80 redirected
+  to it), and NTP (chrony, answering the USB link only). No other firewall.
+- Wi-Fi: home (192.168.0.197) and the phone hotspot (172.20.10.14, preferred); see
+  "Phone hotspot" above. Time: chrony and fake-hwclock (table above).
   - Measured with one viewer (2026-11-26): ~10% CPU here; from the Mac, 30 ms round
     trip, 2 fps preview, locate ~0.5 s.
 - **Power was marginal.** At 5.25 V and below, every supply tried tripped the Pi's

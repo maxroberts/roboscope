@@ -285,6 +285,28 @@ superseded: the handbox is no longer used. Where things stand:
 - **Still open:** the solver camera (Pi HQ not bought), and battery power for all-night
   runs.
 
+## Progress note (2026-12-04)
+Since 2026-11-30, mostly hardware robustness and running the telescope away from home:
+- **Hardware:** a new Uno; the IMU wired to the original Zero and mounted on the tube.
+  Nudge tests showed bumps shift the pointing (up to ~0.24°) without reaching the
+  encoders, so the IMU or a plate solve must catch them (hardware_findings.md,
+  2026-12-03). The firmware's uncommanded-motion guard now tells a one-poll glitch, a
+  real runaway and a bump apart, and retries Stop.
+- **Camera:** colour shading re-measured on an overcast sky (much cleaner fit).
+- **Field operation**, all tested on hardware:
+  - the 3B+ joins the phone hotspot (172.20.10.14) in preference to home Wi-Fi: at
+    boot, or ~1 s after the hotspot appears;
+  - the telescope interface is served by the hub itself at http://roboscope.local/
+    on either network, with a phone layout at `/m`; no login (the user's choice);
+  - the page's Network panel switches the Pi between home and hotspot, reverting if
+    the new network doesn't come up;
+  - the camera Zero takes its time from the 3B+ over USB.
+- **Battery power:** an LM2596 12 V→5 V module carries normal use at 5.5 V but not a
+  full 3B+ CPU load on the old long cable; retest with short cables (§6, item 5).
+- **Next steps** (from the 2026-11-30 list, still in order): the daytime test on
+  distant scenery (plate scale, roll, backlash, slip), IMU accelerometer calibration,
+  then the first night.
+
 ## 6. Decisions and open questions
 
 Decided (2026-11-24):
@@ -347,7 +369,18 @@ Open:
    internet at all both Pis run on the 3B+'s saved time (consistent, but drifting
    from true time), and the Zero's clock can step once it syncs after boot (IMU
    timestamps). Option: an I2C RTC module on the 3B+ (e.g. a DS3231 board; check its
-   datasheet for whether it charges its coin cell before fitting a battery). Raspberry Pi's Pi 5
+   datasheet for whether it charges its coin cell before fitting a battery).
+7. **TODO (when the hardware settles): take the camera Zero off Wi-Fi.** It only needs
+   the 3B+ (USB link) for its work and its time. Its home Wi-Fi is still used for:
+   OS updates (apt downloads over it), deploys (deploy_camera_pi.sh uses Wi-Fi because
+   provisioning can drop the USB link), and as the back door when the USB link or the
+   3B+ misbehaves (used 2026-12-04 to reach the 3B+ on the hotspot; earlier to
+   diagnose the one-way link and a charge-only cable). To remove it: route the Zero's
+   apt through the 3B+ (e.g. an apt proxy listening on the USB link only), deploy
+   through the 3B+, and accept SD-card recovery for USB faults. Security gain: one
+   less device on the home LAN with the home Wi-Fi password on its card (the 3B+ keeps
+   both). Larger exposure for comparison: the telescope page has no login (anyone on
+   the home LAN or hotspot can steer the mount); a PIN there would buy more. Raspberry Pi's Pi 5
    guidance: rechargeable lithium-manganese cell; no lithium-ion
    (https://www.raspberrypi.com/documentation/computers/raspberry-pi.html, "Real Time
    Clock (RTC)").

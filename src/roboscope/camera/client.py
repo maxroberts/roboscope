@@ -6,8 +6,11 @@ Details:
       - The host Pi (3B+, hostname `roboscope`) runs a second server, the *hub*. It
         gets frames from the Zero over the USB link (`sources.RemoteSource`), renders
         the preview, runs locate and serves the UI.
-    Both listen only on their own loopback (the Zero also on the USB link, for the hub
-    alone), so clients reach them locally or through an SSH tunnel.
+    The Zero's server answers only itself and the hub (USB link). The hub listens on
+    all the 3B+'s addresses (since 2026-12-04; port 80 is redirected to it), so
+    browsers open http://roboscope.local/ directly. This client still reaches the hub
+    locally on the 3B+ or through an SSH tunnel elsewhere, which works on any network
+    the Mac can SSH to.
 
     `connect()` with no host returns a client for the hub:
       - on the 3B+ itself (hostname HOST_PI), straight to http://127.0.0.1:PORT;
@@ -50,8 +53,9 @@ CAMERA_PI_HOST = "roboscopeCam.local"    # the Zero's own server, over its Wi-Fi
 USB_HOST = "10.12.194.1"                 # the Zero's end of the USB link (hub's upstream)
 DEFAULT_USER = "max"
 # One fixed, uncommon port (unassigned, checked free on the Mac and the Pi, 2026-11-25),
-# used on both ends: the server on the Pi's loopback and the tunnel's local end, so the
-# browser URL is always http://127.0.0.1:47623/. 8080 clashes with other local services.
+# used on both ends: the servers' port and the tunnel's local end, so a tunnelled page
+# has the same port as the hub (on the 3B+, port 80 also leads to it). 8080 clashes with
+# other local services.
 PORT = 47623
 
 

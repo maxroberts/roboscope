@@ -4,8 +4,9 @@ Python control software for a Meade StarNavigator NG alt-az telescope. The Audio
 handbox is replaced by our own Arduino Uno motor controller on the base's HBX motor bus
 (`firmware/mount_controller`, driven by `roboscope.mount.controller`). The older LX200
 path through the handbox (`roboscope.mount.driver`) is kept for diagnostics. The goal
-is closed-loop pointing and tracking via camera plate solving, eventually running on a
-Raspberry Pi reached over SSH. The staged plan is in `documentation/PLAN.md`;
+is closed-loop pointing and tracking via camera plate solving. It runs on a Raspberry Pi
+3B+ at the telescope (the hub), used from a browser at http://roboscope.local/ on home
+Wi-Fi or the user's phone hotspot. The staged plan is in `documentation/PLAN.md`;
 experimental results are in `documentation/hardware_findings.md`.
 
 ## Hardware
@@ -29,9 +30,17 @@ experimental results are in `documentation/hardware_findings.md`.
   Trixie, SSH keys only. Config in `hardware/host_pi/`, applied (with the code sync) by
   `scripts/deploy_host_pi.sh`. Uno at `/dev/ttyACM0`, camera Zero at 10.12.194.1 over
   USB. Time: chrony on the 3B+ (pool via its Wi-Fi) serves the Zero over USB; the
-  Zero's timesyncd asks 10.12.194.2 first; fake-hwclock on the 3B+ (no RTC). Power was marginal: the bench supply was raised from 5.25 V to 5.5 V on 2026-11-27,
-  with no under-voltage events since (checked 2026-11-30). Still check `vcgencmd
-  get_throttled` during Uno or mount work. Planned solver camera: Pi HQ + 16–25 mm lens.
+  Zero's timesyncd asks 10.12.194.2 first; fake-hwclock on the 3B+ (no RTC).
+  Wi-Fi: home 192.168.0.197, phone hotspot 172.20.10.14 (preferred when present;
+  hardware/host_pi/README.md). When it's on the hotspot this Mac can't reach it
+  directly; go through the Zero, which stays on home Wi-Fi: `ssh -o
+  HostKeyAlias=192.168.0.197 -J max@192.168.0.223 max@10.12.194.2`, or switch it home
+  with POST /api/network/switch sent from the Zero to 10.12.194.2:47623.
+  Power was marginal: the bench supply was raised from 5.25 V to 5.5 V on 2026-11-27,
+  with no under-voltage events since (checked 2026-11-30). Battery power through an
+  LM2596 12 V→5 V module (2026-12-04): fine in normal use at 5.5 V, but under-voltage
+  under full 3B+ CPU load on the long cable; retest with short cables (PLAN §6 item 5).
+  Still check `vcgencmd get_throttled` during Uno or mount work. Planned solver camera: Pi HQ + 16–25 mm lens.
 - Serial link that works: the FTDI FT232R cable (`/dev/cu.usbserial-A9IDYQVP`) into the
   AudioStar's own RS-232 jack. AudioStar firmware A4S2 (Sep 21 2018). 800/800 queries
   OK, ~60 ms per query (2026-11-24). The second cable (PL2303) is untested on the
@@ -77,15 +86,16 @@ experimental results are in `documentation/hardware_findings.md`.
   shared behaviour (stream, steering safety, IMU, network) there. Its Network panel switches
   the 3B+ between home Wi-Fi and the phone hotspot (`camera/network.py`, root helper
   `roboscope-wifi`; it returns to the previous network if the new one fails).
-- `scripts/camera_view_via_host.sh [--private] [--no-browser] [host_pi]`: the telescope
-  interface through an SSH tunnel to the camera hub on the 3B+, with plain ssh (no repo
+- `scripts/camera_view_via_host.sh [--private] [--no-browser] [host_pi]`: the SSH route
+  (older; for networks the Mac reaches only by SSH): the telescope interface through an SSH tunnel to the camera hub on the 3B+, with plain ssh (no repo
   needed). By default the tunnel is open to the LAN (user's choice), and the script
   prints and opens the LAN URL, http://<this machine's IP>:47623/ (`/imu` for the tube
   IMU), e.g. http://192.168.0.50:47623/. When a tunnel URL is needed, give that one,
   not 127.0.0.1: the user browses from another machine and remote desktop, and
   loopback URLs confused which machine was meant (2026-12-01). Anyone on the LAN can change camera settings and
   steer the mount while it runs. `--private` = loopback only.
-- `uv run python scripts/camera_view.py [--synthetic] [--private]`: the telescope
+- `uv run python scripts/camera_view.py [--synthetic] [--private]`: the SSH route with the
+  repo (and `--synthetic`, the whole UI against simulated hardware): the telescope
   interface in the browser, via an SSH tunnel to the camera hub on the 3B+ (`--host
   roboscopeCam.local` for the Zero's own server). Shared on the LAN and opened at the
   LAN URL by default, like camera_view_via_host.sh; `--private` = loopback only. Camera architecture: the Zero

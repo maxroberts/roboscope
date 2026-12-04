@@ -10,6 +10,9 @@ with the datasheets of its two chips, the LSM303D and the L3GD20H [4].
 card moved over; no camera connected on that board yet). Confirmed: `i2cdetect -y 1`
 shows 0x1d and 0x6b, and the Zero reads the board. The first attempt failed on poor
 connector contact (both bus lines read low); see hardware_findings.md, 2026-12-01.
+**Update (2026-12-03):** moved by the user to the original Zero W (same SD card, camera
+connected), same wiring; it reads at 19.9 Hz with no missed samples
+(hardware_findings.md, 2026-12-03).
 
 ## 1. Connections
 

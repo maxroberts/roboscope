@@ -7,8 +7,10 @@ Details:
         itself (SSH tunnels) and the host Pi's USB address (10.12.194.2) get through.
       - **Host Pi (3B+), `--source remote`** (`roboscope-camera` user service): the
         *hub*. It gets frames from the Zero over the USB link (`sources.RemoteSource`),
-        runs locate and serves the UI. Loopback only. This is what roboscope and
-        viewers use, so no viewer depends on the Zero's Wi-Fi or CPU for previews.
+        runs locate and serves the UI on all the 3B+'s IPv4 addresses (its unit's
+        `--host 0.0.0.0`; port 80 is redirected to it, so browsers open
+        http://roboscope.local/). This is what roboscope and viewers use, so no viewer
+        depends on the Zero's Wi-Fi or CPU for previews.
     Two views (`CameraSettings.view`; sources.py "Views"):
       - **"fast"** (default): the Zero's hardware-encoded colour JPEGs (640×480, up to
         `fast_fps`, default 30), read by the hub from the Zero's `/stream` and passed

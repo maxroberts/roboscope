@@ -47,14 +47,19 @@ edit config on the Pi directly; edit it here and redeploy.
    192.168.0.223 (`WIFI_ADDRESS` in provision.sh), whatever the board; DHCP gave a
    replacement board a new address.
 
-## Current state (2026-11-25)
+## Current state (2026-11-25, updated 2026-12-04)
 - Raspberry Pi OS Lite 32-bit, Trixie (Debian 13), kernel 6.18.60+rpt-rpi-v6. Fully
   upgraded, then provisioned with the files above.
 - Listening: SSH (22) and mDNS (5353) on all interfaces, plus DHCP (67) on `usb0`
   only, and the camera server (47623) on all interfaces but filtered to loopback and
   the host Pi's USB address by its systemd unit. There's no other firewall. The Pi sits behind the home router's
   NAT (assumed to have no port forwards to it; not checked), and the OS is supported
-  and auto-updating. So it isn't restricted to the LAN; apt needs outbound access.
+  but upgraded only by hand (automatic upgrades off since 2026-11-29: the page's
+  Upgrade OS button or scripts/upgrade_pis.sh; a reminder after 30 days). So it isn't
+  restricted to the LAN; apt needs outbound access, over its Wi-Fi (home only). The
+  clock comes from the host Pi over USB (timesyncd row above), so it is right away
+  from home. Taking the Zero off Wi-Fi altogether is a TODO (documentation/PLAN.md §6,
+  item 7).
 - Camera: `rpicam-hello --list-cameras` shows the ov5647. Modes:
   - 640×480 at 62.5 fps
   - 1296×972 at 46 fps (2×2 binned)
@@ -102,12 +107,9 @@ macOS and Linux). Wi-Fi stays up for management and updates.
   (`preview_size`: full, half or quarter) and rate, and
   renders the preview, runs locate and serves the UI. Viewers and roboscope talk to the
   hub, never to the Zero's Wi-Fi:
-  - browser: `uv run python scripts/camera_view.py`, or `scripts/camera_view_via_host.sh`
-    (plain ssh, for machines without the repo). Both tunnel to the 3B+. The shell
-    script shares its tunnel on the LAN by default, so other computers just browse to
-    the URL it prints;
+  - browser: http://roboscope.local/ (served by the hub itself; phones get `/m`), or
+    the SSH route `scripts/camera_view.py` / `camera_view_via_host.sh`;
   - Python: `roboscope.camera.connect()`.
-  The page is always at http://127.0.0.1:47623/ (port fixed in `client.PORT`).
 - **Direct, for debugging:** `camera_view.py --host roboscopeCam.local`, or
   `connect(host="roboscopeCam.local")`, tunnels to this server over the Zero's Wi-Fi.
 - To use the camera directly (e.g. `rpicam-still`), first run

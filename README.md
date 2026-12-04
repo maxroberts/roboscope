@@ -66,25 +66,24 @@ with Mount.connect("/dev/tty.usbserial-XXXX") as m:
     print(m.info(), m.radec(), m.altaz())
 ```
 
-The telescope interface (camera live view and settings, mount steering and gotos, Pi
-status and OS upgrades) is served by the camera hub on the host Pi (3B+), which gets
-frames from the camera Zero over USB. Open **http://roboscope.local/** from a laptop
-or phone on the same network as the 3B+ (home Wi-Fi: also http://192.168.0.197/;
-phone hotspot: http://172.20.10.14/). Phones get a phone layout, `/m`
-(`static/mobile.html`; "full page" switches back); both pages share
-`static/common.js`. No script or tunnel is needed, and there is no
-login: anyone on that network can use the page and steer the mount (the user's choice,
-2026-12-04). The scripts below reach it instead through an SSH tunnel from this
-machine. Its Mount panel
-steers the telescope: hold ▲▼◀▶ (or the arrow keys) to move, release to stop. The
-tube IMU's live plots are at `/imu` on the same address. Both scripts share the page
-on the LAN by default and open it at this machine's LAN address (e.g.
-http://192.168.0.50:47623/ and .../imu), which also works from other computers; there
-is no login, so anyone on the LAN can steer the mount while it runs. `--private` keeps
-it on this machine (http://127.0.0.1:47623/):
+The telescope interface (camera live view and settings, mount steering and gotos, Wi-Fi
+switching, Pi status and OS upgrades) is served by the camera hub on the host Pi (3B+),
+which gets frames from the camera Zero over USB. Open **http://roboscope.local/** from a
+laptop or phone on the same network as the 3B+: home Wi-Fi (also http://192.168.0.197/)
+or the phone hotspot (also http://172.20.10.14/). Phones get the phone layout `/m`
+("full page" switches back); the tube IMU's plots are at `/imu`. The Mount panel steers
+the telescope: hold ▲▼◀▶ (or the arrow keys) to move, release to stop. The Network
+panel moves the 3B+ between home Wi-Fi and the hotspot. There is no login: anyone on
+that network can use the page and steer the mount (the user's choice, 2026-12-04).
+
+The older SSH route still works, for networks where the Mac reaches the 3B+ only by SSH:
+the two scripts below forward the hub to this machine, shared on the LAN by default at
+this machine's address (e.g. http://192.168.0.50:47623/; `--private` keeps it on
+http://127.0.0.1:47623/). `--synthetic` runs the whole interface locally against a
+simulated camera, mount, IMU and network, for trying the UI without the Pis.
 ```sh
-uv run python scripts/camera_view.py            # opens http://<this machine's LAN IP>:47623/
-uv run python scripts/camera_view.py --synthetic  # simulated camera, mount and IMU, no Pi needed
+uv run python scripts/camera_view.py            # SSH route: opens http://<this machine's LAN IP>:47623/
+uv run python scripts/camera_view.py --synthetic  # simulated camera, mount, IMU and network, no Pi needed
 scripts/camera_view_via_host.sh                  # same, plain ssh, shared: opens http://<this machine's LAN IP>:47623/
 scripts/deploy_camera_pi.sh <Zero IP>            # push Zero config + camera server
 scripts/deploy_host_pi.sh --code-only <3B+ IP>   # push code to the 3B+, restart the hub
@@ -202,7 +201,7 @@ steered, and the page's Stop cancels them.
   - Mount: counts/°, backlash, speed cap, travel limit.
   - Pointing-model hardware terms.
   - Camera frames.
-  - IMU (placeholder).
+  - IMU (placeholder: no calibration measured yet; the board is on the tube, reading).
   - `absorb_scale` folds a sky-fitted scale error into counts/°. Sessions load
     hardware terms from here and keep them fixed, so a nightly alignment only solves
     the setup (zero offsets, tilt).
@@ -235,13 +234,18 @@ steered, and the page's Stop cancels them.
       switches between home and the phone hotspot (`network.py`; the switch runs in
       the root helper `roboscope-wifi`, which returns to the previous network if the
       new one doesn't come up within 30 s).
-  - Clients use the hub: browsers directly (http://roboscope.local/), `CameraClient` (`client.py`), whose `locate()` is
-    `AlignmentSession`'s star finder (`connect()`: direct on the 3B+, SSH tunnel to
-    `roboscope.local` elsewhere), and `scripts/camera_view.py` /
-    `camera_view_via_host.sh` for the browser. Both share their tunnel on the LAN
-    by default and open the LAN URL, telescope interface and `/imu` alike (no login, so anyone on the LAN can also
-    steer the mount; `--private` turns that off). No viewer depends on the Zero's
-    slow Wi-Fi.
+  - Clients use the hub:
+    - browsers directly at http://roboscope.local/: the full page (`static/index.html`)
+      and the phone page `/m` (`static/mobile.html`, where phones are sent), sharing
+      `static/common.js` (stream, hold-to-move steering and its safety rules, IMU
+      readout, Network panel);
+    - `CameraClient` (`client.py`), whose `locate()` is `AlignmentSession`'s star
+      finder (`connect()`: direct on the 3B+, SSH tunnel to `roboscope.local`
+      elsewhere);
+    - the SSH route for browsers, `scripts/camera_view.py` /
+      `camera_view_via_host.sh`, shared on the LAN by default (`--private` turns that
+      off).
+    No viewer depends on the Zero's slow Wi-Fi.
   - The same files deploy to the Pi as package `roboscope_camera`, so they use relative
     imports and need only numpy and the stdlib.
   - `SyntheticSource` simulates the camera for tests and for running the UI without
@@ -261,6 +265,9 @@ steered, and the page's Stop cancels them.
   - the camera server, hub chain and star finder (`SyntheticSource`);
   - the Pi maintenance scripts.
 - `scripts/probe_mount.py`: read-only hardware probe and cable comparison.
+- `scripts/motion_probe.py`: the first small, guarded motion tests through the handbox
+  (LX200 rates and guide pulses, with the handbox's readback); from the handbox era,
+  kept for diagnostics.
 - `scripts/flat_field_run.sh` (moves the mount slightly; with `flat_field_move.py` on
   the 3B+ and `flat_field_capture.py` on the Zero) and `scripts/flat_field_fit.py`:
   measure the camera's fixed colour shading and write the fast view's correction
@@ -282,13 +289,17 @@ steered, and the page's Stop cancels them.
   is in the sketch header. Bench tests: `scripts/mc_bench_test.py` (safety features
   and slow moves) and `scripts/mc_speed_test.py` (a ladder of speeds up to the cap on
   each axis, both directions: speed held, run-on after STOP, events; legs ≤ 5°,
-  limits ±9.5°; log in `data/mc_speed_*.log`).
+  limits ±9.5°; log in `data/mc_speed_*.log`). Upload it to the Uno on the 3B+ with
+  `scripts/upload_firmware_host_pi.sh` (compiles here, avrdude there; stops the camera
+  hub meanwhile, since the hub holds the Uno's port).
 - `firmware/hbx_probe/`: diagnostic Uno sketch that drives the NG's motor boards directly
   over the HBX motor bus, with no handbox: handshake, motor type, status, and a
   time-capped `pulse` slew, encoder LED read/calibration, and regulated-speed `run`.
   `scripts/hbx_bridge.py`
   holds the Uno's port open so commands never reset it; `scripts/hbx_probe.py` is a
-  standalone query script (mount off only).
+  standalone query script (mount off only); `scripts/hbx_large_move.py` made the large
+  out-and-back moves that measured counts per degree (a person reads the angle at each
+  pause).
   Wiring: `documentation/wiring_hbx_uno.md`.
 - `hardware/camera_pi/`: the focuser camera's Pi Zero W (`roboscopeCam.local`, Pi OS
   Lite Trixie, OV5647). This folder is the source of truth for its setup: `rootfs/`

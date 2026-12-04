@@ -21,8 +21,8 @@ Details:
         max-pools before sending), and `preview_fps` is capped per size at the measured
         limits: 6, 7 and 8 fps. The Zero captures only ~1.1× as fast as the hub fetches
         (demand-matched capture). Locate and raw downloads always fetch full-size frames.
-        The hub renders the raw-view preview, runs locate and serves the UI on the 3B+'s
-        loopback. The page draws the stream into a canvas with its own overlays
+        The hub renders the raw-view preview, runs locate and serves the UI on all the
+        3B+'s addresses (http://roboscope.local/, port 80 redirected to 47623). The page draws the stream into a canvas with its own overlays
         (crosshair, star box, frame stamp and age), a "true colour" toggle, display-only
         orientation (shown rotated 180° by default, with horizontal/vertical flips on
         top) and the lens-shading choice.
@@ -44,10 +44,10 @@ Details:
         3B+ and through an SSH tunnel to `roboscope.local` elsewhere.
         `CameraClient.locate()` is the finder that `align.AlignmentSession` expects:
         full-sensor (x, y) pixels of the star in a frame taken after the call, or None.
-      - `scripts/camera_view.py` and `scripts/camera_view_via_host.sh` (plain ssh): the
-        same tunnel plus a browser, for the live view and settings UI
-        (`static/index.html`). The shell script shares the tunnel on the LAN by default
-        (no login).
+      - Browsers: http://roboscope.local/ directly (phones get `/m`).
+        `scripts/camera_view.py` and `scripts/camera_view_via_host.sh` (plain ssh) are
+        the older route, kept for networks the Mac reaches only by SSH: the same tunnel
+        plus a browser, shared on the LAN by default (no login).
     Modules:
       - `starfind`: numpy-only star detection and centroid (on the hub, and on the Zero
         for its own locate).
@@ -59,6 +59,10 @@ Details:
       - `server`: capture thread + HTTP API + MJPEG preview.
       - `imu`: the IMU reader (stdlib I2C), `ImuSampler`, `SyntheticImu`, `RemoteImu`.
       - `client`: `CameraClient` (camera, mount and IMU calls), `SshTunnel`, `connect`.
+      - `network`: the Network panel's back end (`WifiNetwork` on the 3B+: nmcli and the
+        roboscope-wifi helper; `FakeNetwork` for the synthetic preview and tests).
+      - `static/`: the pages (`index.html` full, `mobile.html` phone, `imu.html` plots)
+        and their shared `common.js`.
 
     Deployment:
       - `scripts/deploy_camera_pi.sh` copies this directory to the Zero as

@@ -9,8 +9,8 @@ Details:
       - pointing: the pointing-model *hardware* terms (CA, NPAE, TF; SA/SE ideally 0,
         see below) that stay fixed between sessions;
       - cameras: CameraFrame parameters per camera name ("narrow", "wide");
-      - imu: accelerometer/magnetometer calibration (placeholder until the sensor is
-        mounted).
+      - imu: accelerometer/magnetometer calibration (a placeholder note until it is
+        measured; the sensor has been on the tube since 2026-12-03).
     Every number is a `Measured`: value, 1-σ uncertainty, date, method, and an optional
     note. Unknown values are stored as null with a note saying how to measure them, so
     gaps are explicit.

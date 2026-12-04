@@ -8,8 +8,11 @@
 # this machine, from a remote-desktop viewer and from any other computer on the LAN
 # (user's choice, 2026-12-01: 127.0.0.1 confused which machine was meant).
 #
-# The camera hub (roboscope-camera.service on the host Pi, 3B+) listens only on the
-# 3B+'s loopback, port 47623. It gets frames from the camera Zero over the USB link and
+# Usually not needed any more: since 2026-12-04 the camera hub serves the network
+# itself at http://roboscope.local/ (port 80 redirected to 47623). This script is the
+# SSH route, for when only SSH reaches the 3B+.
+# The camera hub (roboscope-camera.service on the host Pi, 3B+) listens on port 47623
+# (all its addresses, loopback included). It gets frames from the camera Zero over the USB link and
 # renders the preview itself. This script opens one SSH local port forward:
 #     this machine 0.0.0.0:47623 -> 3B+ (Wi-Fi) -> hub on 127.0.0.1:47623
 # so nothing touches the Zero's Wi-Fi. It waits until the forward is up, prints and
