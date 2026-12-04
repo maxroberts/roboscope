@@ -258,8 +258,12 @@ steered, and the page's Stop cancels them.
 - `firmware/mount_controller/`: the Uno firmware that replaces the handbox. It is master
   of the NG motor bus, keeps encoder positions, and enforces safety itself (1 s
   watchdog, predictive soft limits, speed cap, calibration gate, stop and refuse on a
-  silent motor board, Stop on any uncommanded motion, rejection of implausible status
-  replies). It also auto-resyncs the motor boards if they lose bus sync, which happens
+  silent motor board, Stop with retries on a motor driving uncommanded, rejection of
+  implausible status replies). Uncommanded motion is reported by kind: a one-poll
+  `glitch`, a real `uncommanded` alarm (CUT POWER only if every Stop retry failed), or
+  a `bump` (motion with the motor off), with a `cleared` line giving each episode's
+  counts and duration. The host's `move_by` and goto ignore those notes
+  (`MotorController.stop_events`). It also auto-resyncs the motor boards if they lose bus sync, which happens
   occasionally after a firmware upload. Hosts should call
   `MotorController.wait_healthy()` before moving: usually instant, ~5 s after a
   recovery. Its command protocol
