@@ -21,7 +21,8 @@ limits (Phase 3) before any long-running motion. Details in hardware_findings.md
 - calibration gate;
 - link-loss detection (v2: stop on a silent board; refuse motion);
 - uncommanded-motion guard and implausible-delta rejection (added after the 22:04 false
-  runaway, see hardware_findings.md);
+  runaway, see hardware_findings.md; the guard was split into glitch / uncommanded /
+  bump reports with Stop retries on 2026-12-03);
 - bus-sync auto-recovery (resync after a link has been down 2 s while stopped). The
   boot-time resync was found to *cause* board wedges and is off by default
   (2026-11-25; next_session_board_wedge.md);

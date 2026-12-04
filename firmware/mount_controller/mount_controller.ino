@@ -43,17 +43,34 @@
  *       raise MAX_DELTA to go faster: stuck boards report exactly 1949 per poll, and
  *       the filter must keep catching that. Long holds at these speeds are untested;
  *       documentation/mount_speed_limits.md keeps a watch list.
- *     - Uncommanded motion: once STOP_GRACE_MS has passed since the axis was last
- *       stopped (or CAL ran), an axis at commanded speed 0 that reports PWM > 0, or
- *       moves more than UNCMD_COUNTS on 2 consecutive polls, is sent Stop on every poll
- *       until it's still, with "EVT uncommanded <axis> ...". The grace period and the
- *       2-poll rule keep normal coast after a stop (tens of counts) from tripping it;
- *       the first version fired on that. When a board's link comes back up after being
- *       down, it is sent Stop first. (Added 2026-11-24 after the Az board was found
- *       running at full drive on its own while the host had commanded nothing. Soft
- *       limits, watchdog and link checks only covered commanded motion. The user saw
- *       no actual movement, and the "motion" was in fact garbage counts, see the next
- *       point. But a real runaway would equally have gone unstopped.)
+ *     - Motion the host didn't command: once STOP_GRACE_MS has passed since the axis
+ *       was last stopped (or CAL ran), an axis at commanded speed 0 is watched, and
+ *       what it does is sorted by whether its motor is driving (PWM > 0):
+ *       - Motor on: Stop is sent at once, with stopAxis's retries (20, STOP_RETRY_MS
+ *         apart), on every poll the motor is still on. If it is on for one poll only,
+ *         that's a glitch: "EVT glitch <axis> pwm=.. counts=.. ms=.." once it is still
+ *         again. If it is still on at the next poll, "EVT uncommanded <axis> delta=..
+ *         pwm=.. stop sent". If every retry of a Stop goes unacknowledged, at once
+ *         "EVT uncommanded <axis> ... STOP NOT ACKNOWLEDGED - CUT POWER" (once per
+ *         episode); only this case says CUT POWER.
+ *       - Motor off but the encoder moving more than UNCMD_COUNTS on 2 consecutive
+ *         polls: something turned the axis from outside (a bump, a slip). One Stop is
+ *         sent, as a precaution, and "EVT bump <axis> delta=.. motor off" is logged.
+ *         Not an alarm: the position keeps counting the motion.
+ *       - When an uncommanded or bump episode ends (motor off, axis still),
+ *         "EVT cleared <uncommanded|bump> <axis> counts=.. ms=.." gives its net
+ *         encoder change and duration. The host treats glitch, bump and cleared as
+ *         notes, not as the firmware stopping a move (MotorController.stop_events).
+ *       The grace period and the 2-poll rule keep normal coast after a stop (tens of
+ *       counts) from tripping it; the first version fired on that. When a board's link
+ *       comes back up after being down, it is sent Stop first. (Added 2026-11-24 after
+ *       the Az board was found running at full drive on its own while the host had
+ *       commanded nothing. Soft limits, watchdog and link checks only covered commanded
+ *       motion. The user saw no actual movement, and the "motion" was in fact garbage
+ *       counts, see the next point. But a real runaway would equally have gone
+ *       unstopped. Split into glitch/uncommanded/bump on 2026-12-03, after a one-poll
+ *       PWM-255 reading with one failed Stop raised CUT POWER on a still mount, and
+ *       nudge tests showed bumps don't reach the encoders; hardware_findings.md.)
  *     - Implausible status: a poll reporting |delta| > MAX_DELTA counts (more than an
  *       axis can move in one 100 ms poll even at full slew, ~1200) is treated as a bus
  *       error. It's not added to the position and counts toward link-down. (Added
@@ -149,6 +166,13 @@ const unsigned long AUTO_RESYNC_AFTER_MS = 2000;
 const unsigned long AUTO_RESYNC_EVERY_MS = 5000;
 const int16_t MAX_DELTA = 1500;             // larger per-poll deltas are bus garbage
 
+// Uncommanded-motion guard states (Axis.guard; see the header).
+const uint8_t GUARD_NONE = 0;      // nothing going on
+const uint8_t GUARD_DRIVE1 = 1;    // motor seen on for one poll; Stop sent
+const uint8_t GUARD_UNCMD = 2;     // motor on for 2+ polls (or Stop unacknowledged)
+const uint8_t GUARD_BUMP = 3;      // moving with the motor off
+const uint8_t GUARD_NACK = 4;      // as UNCMD, and a Stop went unacknowledged (reported)
+
 struct Axis {
   const char *name;
   uint8_t clk;
@@ -160,14 +184,17 @@ struct Axis {
   uint8_t fails;       // consecutive unacknowledged polls
   bool link;
   int16_t lastDelta;   // position change reported by the latest poll
-  bool uncommanded;    // currently stopping an uncommanded motion
+  uint8_t guard;       // GUARD_*: what the uncommanded-motion guard is tracking
+  unsigned long guardMs;    // when that episode started
+  long guardCounts;         // net encoder change during it
+  uint8_t guardPwm;         // highest PWM seen during it
   unsigned long stoppedMs;  // when the axis was last stopped (for the coast grace)
   uint8_t movingPolls;      // consecutive polls showing motion while stopped
 };
 
 Axis axes[2] = {
-  {"az", PIN_CLK_AZ, 0, 0, -30850, 30850, 0, 0, false, 0, false, 0, false, 0, 0},
-  {"alt", PIN_CLK_ALT, 0, 0, -190000, 190000, 0, 0, false, 0, false, 0, false, 0, 0},
+  {"az", PIN_CLK_AZ, 0, 0, -30850, 30850, 0, 0, false, 0, false, 0, 0, 0, 0, 0, 0, 0},
+  {"alt", PIN_CLK_ALT, 0, 0, -190000, 190000, 0, 0, false, 0, false, 0, 0, 0, 0, 0, 0, 0},
 };
 
 unsigned long lastHostMs = 0, lastPollMs = 0;
@@ -281,6 +308,62 @@ bool pollAxis(Axis &a) {
   a.lastDelta = delta;
   a.pos += delta;
   return true;
+}
+
+/* Print the start of an uncommanded-motion event: "EVT <kind> <axis> delta=.. ". */
+void guardEvent(const Axis &a, const __FlashStringHelper *kind) {
+  Serial.print(F("EVT ")); Serial.print(kind); Serial.print(' '); Serial.print(a.name);
+  Serial.print(F(" delta=")); Serial.print(a.lastDelta);
+}
+
+/* Uncommanded-motion guard for one answered poll of a stopped axis past its grace
+ * period (called from loop()). Sorts the motion into glitch / uncommanded / bump as
+ * described in the header, sends Stop as needed and prints the EVT lines. */
+void guardPoll(Axis &a) {
+  if (a.guard != GUARD_NONE) a.guardCounts += a.lastDelta;
+  if (a.pwm > 0) {                          // motor driving: stop it, with retries
+    bool ok = stopAxis(a);
+    if (a.guard == GUARD_NONE || a.guard == GUARD_BUMP) {
+      a.guard = GUARD_DRIVE1;
+      a.guardMs = millis();
+      a.guardCounts = a.lastDelta;
+      a.guardPwm = 0;
+    } else if (a.guard == GUARD_DRIVE1) {   // second poll in a row: a real alarm
+      a.guard = ok ? GUARD_UNCMD : GUARD_NACK;
+      guardEvent(a, F("uncommanded"));
+      Serial.print(F(" pwm=")); Serial.print(a.pwm);
+      Serial.println(ok ? F(" stop sent") : F(" STOP NOT ACKNOWLEDGED - CUT POWER"));
+    }
+    if (a.pwm > a.guardPwm) a.guardPwm = a.pwm;
+    if (!ok && a.guard != GUARD_NACK) {     // every retry failed: say so now, once
+      a.guard = GUARD_NACK;
+      guardEvent(a, F("uncommanded"));
+      Serial.print(F(" pwm=")); Serial.print(a.pwm);
+      Serial.println(F(" STOP NOT ACKNOWLEDGED - CUT POWER"));
+    }
+  } else if (a.movingPolls >= 2) {          // turning with the motor off
+    if (a.guard == GUARD_NONE) {
+      a.guard = GUARD_BUMP;
+      a.guardMs = millis();
+      a.guardCounts = a.lastDelta;
+      sendCommand(a.clk, CMD_STOP);         // precaution only; the motor reads off
+      guardEvent(a, F("bump"));
+      Serial.println(F(" motor off"));
+    }                                       // DRIVE1/UNCMD: coasting after a stop
+  } else if (a.movingPolls == 0 && a.guard != GUARD_NONE) {   // still again: report
+    unsigned long ms = millis() - a.guardMs;
+    if (a.guard == GUARD_DRIVE1) {
+      Serial.print(F("EVT glitch ")); Serial.print(a.name);
+      Serial.print(F(" pwm=")); Serial.print(a.guardPwm);
+    } else {
+      Serial.print(F("EVT cleared "));
+      Serial.print(a.guard == GUARD_BUMP ? F("bump ") : F("uncommanded "));
+      Serial.print(a.name);
+    }
+    Serial.print(F(" counts=")); Serial.print(a.guardCounts);
+    Serial.print(F(" ms=")); Serial.println(ms);
+    a.guard = GUARD_NONE;
+  }
 }
 
 /* Send a speed (counts/s) using SpeedStart from rest, SpeedChnge while moving. */
@@ -513,18 +596,9 @@ void loop() {
     bool inGrace = millis() - a.stoppedMs < STOP_GRACE_MS;
     if (answered && a.cps == 0) {
       a.movingPolls = abs(a.lastDelta) > UNCMD_COUNTS ? a.movingPolls + 1 : 0;
-    }
-    if (answered && a.cps == 0 && !inGrace && (a.pwm > 0 || a.movingPolls >= 2)) {
-      bool ok = sendCommand(a.clk, CMD_STOP);
-      if (!a.uncommanded) {
-        Serial.print(F("EVT uncommanded ")); Serial.print(a.name);
-        Serial.print(F(" delta=")); Serial.print(a.lastDelta);
-        Serial.print(F(" pwm=")); Serial.print(a.pwm);
-        Serial.println(ok ? F(" stop sent") : F(" STOP NOT ACKNOWLEDGED - CUT POWER"));
-      }
-      a.uncommanded = true;
-    } else if (answered && a.cps == 0) {
-      a.uncommanded = false;
+      if (!inGrace) guardPoll(a);
+    } else if (a.cps != 0) {
+      a.guard = GUARD_NONE;                 // commanded motion: nothing to track
     }
     if (wasUp && !a.link) {
       bool moving = axes[0].cps != 0 || axes[1].cps != 0;

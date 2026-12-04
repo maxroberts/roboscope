@@ -40,7 +40,8 @@ Details:
         checks every target with `Sky.is_safe`). The hub doesn't know where the mount
         points in the sky, so it can't check.
     `run_goto` stops and raises if the firmware reports an event (limit, watchdog,
-    uncommanded motion), stops an axis itself, or a move times out.
+    uncommanded motion; not the glitch/bump/cleared notes, see
+    `MotorController.stop_events`), stops an axis itself, or a move times out.
 
     Every motor command goes through `command(fn)`. `MountJog` passes one that holds
     its lock and raises `GotoCancelled` once a manual command has cancelled the goto, so
@@ -116,7 +117,7 @@ def run_goto(mc: MotorController, target: dict, p: GotoParams = GotoParams(),
 
     Raises:
         GotoCancelled: from `command`, after a manual cancel. Nothing more is sent.
-        ControllerError: a firmware event, an axis stopped by the firmware, a timeout,
+        ControllerError: a firmware event other than a note, an axis stopped by the firmware, a timeout,
             or a refused command. The axes are stopped (best effort) first.
     """
     n_events = len(mc.events)
@@ -175,8 +176,8 @@ def _drive(mc: MotorController, targets: dict, speed_dps: float, p: GotoParams,
     while active:
         time.sleep(p.poll_s)
         now = mc.position()
-        if len(mc.events) > n_events:
-            raise ControllerError(f"controller stopped the goto: {mc.events[-1]}")
+        if stops := mc.stop_events(n_events):       # notes (bump, glitch) don't count
+            raise ControllerError(f"controller stopped the goto: {stops[-1]}")
         for a, v in list(active.items()):
             ahead = (targets[a] - now.degrees[a]) * math.copysign(1, v)
             lead = abs(v) * p.lead_s if v * p.approach_dir[a] > 0 else 0.0

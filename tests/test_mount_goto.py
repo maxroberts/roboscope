@@ -10,12 +10,13 @@ Details:
         re-anchor after a jog), firmware limits set during and lifted after,
         refusals (uncalibrated, already running);
       - a stop or jog from the page cancels a running goto and stops the mount;
-      - a firmware event (limit) fails the goto;
+      - a firmware event (limit) fails the goto, but a note (bump) doesn't;
       - the HTTP endpoint, CameraClient.mount_goto, and HubMount as
         AlignmentSession's mount.
 """
 
 import json
+import threading
 import time
 import urllib.request
 
@@ -83,6 +84,18 @@ def test_run_goto_reaches_target_approaching_from_plus(target):
         if target["az"] < 0:                                       # needed a reversal
             assert any(line.startswith("SPEED az -") for line in sim.sent)
         assert sim.cps == {"az": 0.0, "alt": 0.0}
+    finally:
+        mc.close()
+
+
+def test_bump_note_does_not_fail_run_goto():
+    sim = SimulatedController()
+    mc = MotorController(sim, counts_per_degree=CPD)
+    try:
+        threading.Timer(0.2, sim._emit, ["EVT bump alt delta=-30 motor off"]).start()
+        err = run_goto(mc, {"az": 0.6, "alt": 0.4}, FAST)
+        assert all(abs(e) <= FAST.tolerance_deg for e in err.values()), err
+        assert mc.events == ["EVT bump alt delta=-30 motor off"]
     finally:
         mc.close()
 

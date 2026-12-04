@@ -14,8 +14,13 @@ Details:
     Threads:
       - A reader thread splits incoming lines. "EVT ..." lines go to `events` and the
         log: watchdog or limit stops, `link <axis> down/up`, `uncommanded <axis>`
-        (the firmware is stopping motion it didn't command), and `garbage <axis>`
-        (an implausible status reply was rejected). "OK ..." and "ERR ..." lines are
+        (a motor drove on its own for 2+ polls; the firmware is stopping it), and
+        `garbage <axis>` (an implausible status reply was rejected). Some events are
+        notes (NOTE_EVENTS): `glitch <axis>` (a motor read as on for one poll, stopped),
+        `bump <axis>` (an axis turned with its motor off, e.g. a knock) and
+        `cleared ...` (an uncommanded or bump episode ended, with its net counts and
+        duration). `stop_events()` leaves the notes out; `move_by` and the goto
+        (mount/goto.py) abort only on the other events. "OK ..." and "ERR ..." lines are
         the reply to the command in flight. Anything else is a fragment (e.g. bytes
         left in the port's buffer from before the Uno's reset) and is logged and
         dropped, so it can never be taken as a reply.
@@ -51,6 +56,9 @@ log = logging.getLogger(__name__)
 # MotorController.open(dev, counts_per_degree=HardwareCalibration.load().counts_per_degree())
 COUNTS_PER_DEGREE = {"az": 3085.0, "alt": 4230.0}   # measured 2026-11-24, ±2–3%
 AXES = ("az", "alt")
+# First words of firmware events that are notes, not the firmware stopping or refusing
+# anything a move relies on (see the firmware header's uncommanded-motion guard).
+NOTE_EVENTS = ("glitch", "bump", "cleared")
 
 
 class ControllerError(Exception):
@@ -154,6 +162,16 @@ class MotorController:
         if not reply.startswith("OK"):
             raise ControllerError(f"{line!r}: {reply}")
         return reply[2:].strip()
+
+    def stop_events(self, since: int) -> list[str]:
+        """Events after index `since` of `events`, without the notes (NOTE_EVENTS).
+
+        Used by `move_by` and mount/goto.py to tell whether the firmware stopped or
+        upset a move: any such event aborts it, while a glitch, bump or cleared note
+        doesn't (it is still kept in `events`, and shown on the page).
+        """
+        return [e for e in self.events[since:]
+                if (e.split()[1:2] or [""])[0] not in NOTE_EVENTS]   # "EVT <kind> ..."
 
     def close(self) -> None:
         """Stop both axes (best effort), stop the threads, close the port."""
@@ -280,8 +298,8 @@ class MotorController:
         travel; coast covers the rest. Keepalive runs for the duration.
 
         Raises:
-            ControllerError: if the controller stops the axis itself (limit/watchdog
-                event) or the move times out.
+            ControllerError: if the controller stops the axis itself (a limit, watchdog
+                or other non-note event, see `stop_events`) or the move times out.
         """
         start = self.position().degrees[axis]
         target = start + degrees
@@ -296,8 +314,8 @@ class MotorController:
                 time.sleep(poll_s)
                 pos = self.position()
                 remaining = target - pos.degrees[axis]
-                if len(self.events) > n_events:
-                    raise ControllerError(f"controller stopped the move: {self.events[-1]}")
+                if stops := self.stop_events(n_events):
+                    raise ControllerError(f"controller stopped the move: {stops[-1]}")
                 # Remaining distance in the direction of travel, compared with ~0.15 s
                 # of travel at the commanded rate.
                 ahead = remaining if rate > 0 else -remaining

@@ -3,11 +3,13 @@
 Details:
     These check the host-side logic: unit conversion, reply parsing, errors raised for
     ERR replies, events kept separate from replies, the calibration gate, soft limits,
-    the watchdog, the encoder-feedback `move_by`, and that line fragments are
+    the watchdog, the encoder-feedback `move_by`, that note events (glitch, bump,
+    cleared) don't abort a move while other events do, and that line fragments are
     never taken as replies. The simulator models the
     firmware's protocol and safety behavior, not the motors' dynamics.
 """
 
+import threading
 import time
 
 import pytest
@@ -145,3 +147,19 @@ def test_fragments_are_not_taken_as_replies(mc, sim):
     sim._emit("nt")
     time.sleep(0.3)
     assert mc.hello() == "mount_controller v2"
+
+
+def test_note_events_do_not_abort_a_move(mc, sim):
+    # Bump/glitch/cleared notes from the uncommanded-motion guard (firmware header)
+    # arrive mid-move; the move must carry on. Any other event still aborts it.
+    def notes():
+        sim._emit("EVT bump az delta=-35 motor off")
+        sim._emit("EVT glitch az pwm=255 counts=-1 ms=101")
+        sim._emit("EVT cleared bump az counts=-80 ms=300")
+    threading.Timer(0.3, notes).start()
+    err = mc.move_by("alt", 0.3, deg_per_s=0.3)          # ~1 s
+    assert -0.08 < err <= 0.01
+    assert len(mc.events) == 3 and mc.stop_events(0) == []
+    threading.Timer(0.3, sim._emit, ["EVT uncommanded az delta=40 pwm=200 stop sent"]).start()
+    with pytest.raises(ControllerError, match="uncommanded az"):
+        mc.move_by("alt", 0.3, deg_per_s=0.3)

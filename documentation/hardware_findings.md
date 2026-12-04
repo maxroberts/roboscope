@@ -1623,3 +1623,20 @@ messages:
     (they never reach it), but the pointing model does. A gyro spike above a few °/s
     with the mount stopped should mark the pointing as suspect, until a plate solve
     (or the IMU tilt) re-establishes it.
+- **Guard fix (firmware, same day).** The uncommanded-motion guard now:
+  - retries Stop like `stopAxis` (20 tries, 20 ms apart);
+  - calls a motor seen on for one poll a `glitch` (logged once it's still, with peak
+    PWM, counts and duration), and raises `uncommanded` only if it's still on at the
+    next poll;
+  - prints CUT POWER only when every retry of a Stop failed, once per episode;
+  - logs motion with the motor off as a `bump` (a note, not an alarm, one precautionary
+    Stop);
+  - logs `cleared <kind> <axis> counts=.. ms=..` when an episode ends.
+  The host's `move_by` and goto no longer abort on the glitch/bump/cleared notes
+  (`MotorController.stop_events`). Under this firmware the 12:17 reading would most
+  likely have shown as `EVT glitch alt pwm=255 counts=-1 ms=~100`. Uploaded (11,864
+  bytes, verified); links up, calibration kept. Check (user's go): five gotos
+  through the hub, ±1° on each axis and back to 0, each followed by 3 s at rest past
+  the 1.5 s coast grace. All finished (final errors ≤ 0.008°), **no events of any
+  kind** (so coast after a stop raises no false bump or glitch), `get_throttled` 0x0.
+  The glitch, bump and cleared reports themselves haven't occurred on hardware yet.
