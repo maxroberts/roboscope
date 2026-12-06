@@ -306,6 +306,12 @@ Since 2026-11-30, mostly hardware robustness and running the telescope away from
 - **Next steps** (from the 2026-11-30 list, still in order): the daytime test on
   distant scenery (plate scale, roll, backlash, slip), IMU accelerometer calibration,
   then the first night.
+- **Change of order (later on 2026-12-04):** the first night comes first, on Saturn,
+  at home on mains power. For it, camera-based calibration and tracking were built
+  (`mount/guide.py`, the page's Tracking panel; tested in simulation only). The
+  calibration measures plate scale and roll on the target itself, so it stands in
+  for the daytime test's first half. Backlash stays unmeasured: tracking drives each
+  axis in one direction only (the user's choice).
 
 ## 6. Decisions and open questions
 

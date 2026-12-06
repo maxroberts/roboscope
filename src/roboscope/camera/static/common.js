@@ -17,6 +17,8 @@
       hint);
     - the tube IMU readout's calculation: RS.imuTracker;
     - the Network panel: RS.networkPanel (GET /api/network, POST /api/network/switch);
+    - the Tracking panel: RS.guidePanel (GET /api/guide, POST /api/guide/*: camera-based
+      calibration and closed-loop tracking, roboscope.mount.guide);
     - the Messages box: RS.watchMessages (shown only while a line has text).
 
   Plain browser JavaScript, no build step and no libraries, like the pages.
@@ -353,6 +355,86 @@ const RS = (() => {
     poll();
   }
 
+  // ---- Tracking panel (camera-based calibration and tracking, roboscope.mount.guide) ----
+  /* Wire the Tracking panel: buttons with data-guide="calibrate" | "closed" | "open" |
+     "sky" (open loop on the sky model) | "reacquire" | "spiral" | "stop" inside `box` (inputs data-spiral="step" | "speed" | "radius"
+     set the spiral search; POST /api/guide/spiral; ■ on the pad stops it where it is), a <dl> `rows` for the state, and `onError(text)` for refusals.
+     Polls GET /api/guide every second while `box` is visible; returns {poll}.
+     Calibrate asks first (it moves each axis ~0.05° in +, ~15 s). Track holds the
+     target on its current pixel (closed loop); Open loop runs the calibrated rates
+     only; Stop ends either (so does the mount's ■). */
+  function guidePanel(box, rows, onError) {
+    const sid = v => (v >= 0 ? "+" : "") + v.toFixed(2) + "×";
+    function show(g) {
+      const r = {state: g.state + (g.phase ? ` (${g.phase})` : "")};
+      if (g.message) r.note = g.message;
+      const c = g.calibration;
+      if (c) {
+        r.calibration = `${c.scale_arcsec_px.toFixed(3)}″/px, roll ${c.roll_deg.toFixed(1)}°, ` +
+          `${Math.round(c.age_s / 60)} min ago`;
+        r["sidereal rate"] = `az ${sid(c.rates_sidereal.az)}, alt ${sid(c.rates_sidereal.alt)}`;
+        r.checks = `axes ${c.axis_angle_deg.toFixed(0)}° apart` +
+          (c.alt_estimate_deg != null ? `, alt≈${c.alt_estimate_deg.toFixed(0)}°` : "") +
+          (c.dec_estimate_deg != null ? `, dec≈±${c.dec_estimate_deg.toFixed(0)}°` : "");
+      } else r.calibration = "none yet: centre the target, then Calibrate";
+      const t = g.tracking || {};
+      if (t.error_arcsec != null) r.error = `${t.error_arcsec}″ (rms ${t.rms_arcsec}″)`;
+      if (t.rates_dps && c) r["rates now"] = `az ${sid(t.rates_dps.az * 3600 / 15.041)}, alt ${sid(t.rates_dps.alt * 3600 / 15.041)}`;
+      for (const n of t.notes || []) r["⚠"] = n;
+      list(rows, r);
+      if (g.lock) r.lock = `${g.lock.target}, ${Math.round(g.lock.age_s / 60)} min ago` +
+        (g.lock.same_zero ? "" : " (encoders re-zeroed since)");
+      if (t.feed_forward) r["feed-forward"] = t.feed_forward;
+      if (t.drift_px_s) r["open-loop drift"] = `${t.drift_px_s[0]}, ${t.drift_px_s[1]} px/s (offset ${t.offset_px} px, ${t.elapsed_s} s)`;
+      if (t.found_by) r["re-acquired"] = `by ${t.found_by} at ${t.found_at}`;
+      const busy = ["calibrating", "tracking", "searching", "reacquiring"].includes(g.state);
+      for (const b of box.querySelectorAll("[data-guide]")) {
+        const k = b.dataset.guide;
+        const need = {closed: !!c, open: !!c, sky: g.sky, reacquire: g.sky && !!c && !!g.lock,
+                      find: g.sky && !!c && !!g.lock};
+        b.disabled = k === "stop" ? !busy : busy || (k in need && !need[k]);
+      }
+    }
+    async function poll() {
+      if (box.hidden) return;
+      try { show(await (await fetch("/api/guide")).json()); }
+      catch (e) { list(rows, {state: "status: " + e}); }
+    }
+    const actions = {
+      calibrate: () => confirm("Calibrate on the target? It should be near the centre, " +
+        "and your last moves ▶ and ▲. Each axis moves ~0.05° in +; takes ~15 s.") &&
+        post("/api/guide/calibrate"),
+      closed: () => post("/api/guide/track", {mode: "closed"}),
+      open: () => post("/api/guide/track", {mode: "open"}),
+      sky: () => post("/api/guide/track", {mode: "sky"}),
+      reacquire: () => confirm("Re-acquire the target? Goes to where the sky model says it " +
+        "is now (from the last lock), searches around it, then tracks. Press ■ to stop.") &&
+        post("/api/guide/reacquire"),
+      find: () => {
+        const el = box.querySelector("[data-find]"); const name = el ? el.value.trim() : "";
+        return name && confirm(`Find ${name}? Steer within a few degrees of it first (gotos stay ` +
+          "inside the ±10° window). Goes to where the sky model says it is (from the last lock), " +
+          "searches, then tracks. Press ■ to stop.") && post("/api/guide/reacquire", {target: name});
+      },
+      spiral: () => {
+        const v = k => { const el = box.querySelector(`[data-spiral="${k}"]`); return el ? Number(el.value) : undefined; };
+        const p = {step_deg: v("step") ?? 1, speed_dps: v("speed") ?? 0.3, max_radius_deg: v("radius") ?? 4};
+        return confirm(`Spiral search around here: steps of ${p.step_deg}° at ${p.speed_dps}°/s, ` +
+          `out to ${p.max_radius_deg}°. Watch the view and press ■ (or Space) when the target appears.`) &&
+          post("/api/guide/spiral", p);
+      },
+      stop: () => post("/api/guide/stop"),
+    };
+    for (const b of box.querySelectorAll("[data-guide]")) {
+      b.addEventListener("click", async () => {
+        try { const g = await actions[b.dataset.guide](); if (g) { show(g); onError(""); } }
+        catch (e) { onError("tracking: " + e.message); }
+      });
+    }
+    setInterval(poll, 1000);
+    return {poll};
+  }
+
   // ---- Messages box ----
   /* Show `box` only while one of the `lines` elements has text (each writer just sets
      its own line). */
@@ -363,5 +445,5 @@ const RS = (() => {
   }
 
   return {$, fmt, list, post, logError, BASE_FLIP, initPrefs, runStream, drawFrame, makeJog,
-          mountState, IMU_BUMP_DPS, imuTracker, imuRows, networkPanel, watchMessages};
+          mountState, IMU_BUMP_DPS, imuTracker, imuRows, networkPanel, guidePanel, watchMessages};
 })();

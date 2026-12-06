@@ -25,7 +25,11 @@ Details:
     roboscope.mount.jog.MountJog (dead man's switch, speed cap; see there). The same
     object runs scripted gotos (/api/mount/goto, used by align.HubMount): backlash-
     consistent, inside a travel window around where the page last steered, and
-    cancelled by any manual command.
+    cancelled by any manual command. `main()` also builds a
+    roboscope.mount.guide.Guide on that mount and this server's `locate`
+    (`self.guide`): camera-based calibration and tracking, /api/guide*, the page's
+    Tracking panel. While calibration or tracking runs, the guide switches the view to
+    raw (locate is ~3× faster there) and restores it afterwards.
     The tube IMU (`--imu auto`, the default; `make_imu`): on the Zero an
     `imu.ImuSampler` reads the MinIMU-9 on I2C bus 1 at 20 Hz (retrying, with the
     reason shown, while it's missing); the hub forwards to the Zero (`imu.RemoteImu`);
@@ -106,6 +110,21 @@ Details:
       POST /api/mount/calibrate  encoder LED calibration (~9 s, motors turn slightly)
       POST /api/mount/clear_events  hide the firmware events so far from /api/mount's
                                  "events" (the page's Clear messages) → mount status
+      GET  /api/guide            camera calibration and tracking status (only with
+                                 --mount; roboscope.mount.guide.Guide.status)
+      POST /api/guide/calibrate  start a calibration on the centred target (~15 s,
+                                 ~0.05° per axis in +); 409 if refused
+      POST /api/guide/track      {"mode": "closed"|"open"|"sky", "target": optional
+                                 body name}: start tracking (409 before a calibration,
+                                 or without a sky model for "sky"; 400 for bad input)
+      POST /api/guide/reacquire  {"target": optional planet or catalog star}: find the
+                                 lock's target again, or another target, from the last
+                                 lock and the sky model (goto, spiral, closed loop); 409
+                                 if impossible (e.g. outside the goto window), 400 for
+                                 an unknown target
+      POST /api/guide/spiral     {"step_deg", "speed_dps", "max_radius_deg"} (defaults
+                                 1, 0.3, 4): spiral search from here; ■ stops it
+      POST /api/guide/stop       stop calibration, tracking or a spiral search
       POST /api/mount/goto       {"az": deg, "alt": deg} (mount degrees): start a goto
                                  in the background → mount status; poll GET
                                  /api/mount's "goto" for the outcome. 400 if outside
@@ -140,7 +159,8 @@ Details:
                                  request doesn't count as activity for idle mode.
     Every response carries X-Now-Ns, the source's clock (the one Frame.start_ns uses).
     /api/locate returns {"found": bool, "x", "y" (full-sensor px), and the StarFix
-    fields, "frame": {...}}. Coordinates are full-sensor pixel centres (x right,
+    fields, "frame": {seq, exposure_us, gain, start_ns, wall_time, scale, sensor_w,
+    sensor_h}}. Coordinates are full-sensor pixel centres (x right,
     y down, raw sensor orientation; no flips applied).
 
     Streaming follows depth_camera's MjpegServer (depth_camera.common.mjpeg, on its
@@ -282,6 +302,9 @@ class CameraServer:
         # Optional mount steering (roboscope.mount.jog.MountJog on the hub): serves
         # /api/mount*. None on the Zero and by default.
         self.mount = mount
+        # Camera-based calibration and tracking (roboscope.mount.guide.Guide, built by
+        # main() on top of `mount` and this server's locate): serves /api/guide*.
+        self.guide = None
         self._last_post_error, self._last_post_error_t = "", 0.0   # log rate limit
         self._client_msgs: dict[str, tuple[float, int]] = {}    # client_log rate limit
         self.quality = quality                # preview JPEG quality, 0–100
@@ -457,7 +480,8 @@ class CameraServer:
         fix = find_star(f.image, k_sigma=k_sigma, min_snr=min_snr,
                         saturation=f.saturation)
         meta = {"seq": f.seq, "exposure_us": f.exposure_us, "gain": f.gain,
-                "start_ns": f.start_ns, "wall_time": f.wall_time, "scale": f.scale}
+                "start_ns": f.start_ns, "wall_time": f.wall_time, "scale": f.scale,
+                "sensor_w": f.image.shape[1] * f.scale, "sensor_h": f.image.shape[0] * f.scale}
         if fix is None:
             out = {"found": False, "frame": meta}
         else:
@@ -510,7 +534,8 @@ class CameraServer:
                 frame["jpeg_bytes"] = len(f.jpeg)
         return {"info": self.info, "settings": self.settings.to_dict(),
                 "fps": round(self.fps, 2), "idle": self.idle, "frame": frame, "last_error": self.last_error,
-                "mount": self.mount is not None, "imu": self.imu is not None,
+                "mount": self.mount is not None, "guide": self.guide is not None,
+                "imu": self.imu is not None,
                 "temperature_c": _cpu_temp(), "last_fix": self.last_fix,
                 # this machine's (and on the hub, the Zero's) days since the last OS
                 # upgrade; the page warns past os_upgrade_warn_days
@@ -784,6 +809,8 @@ def _make_handler(srv: CameraServer):
                     self._stream(q.get("type") == "octet")
                 elif url.path == "/api/mount" and srv.mount is not None:
                     self._json(srv.mount.status())
+                elif url.path == "/api/guide" and srv.guide is not None:
+                    self._json(srv.guide.status())
                 elif url.path == "/api/os_upgrade":
                     self._json(srv.os_upgrade())
                 elif url.path == "/api/network":
@@ -823,6 +850,19 @@ def _make_handler(srv: CameraServer):
                     self._json(m.clear_events())
                 elif path == "/api/mount/goto" and m is not None:
                     self._json(m.goto(float(body["az"]), float(body["alt"])))
+                elif path == "/api/guide/calibrate" and srv.guide is not None:
+                    self._json(srv.guide.calibrate())
+                elif path == "/api/guide/track" and srv.guide is not None:
+                    self._json(srv.guide.track(str(body.get("mode", "closed")),
+                                               body.get("target")))
+                elif path == "/api/guide/reacquire" and srv.guide is not None:
+                    self._json(srv.guide.reacquire(body.get("target")))
+                elif path == "/api/guide/spiral" and srv.guide is not None:
+                    self._json(srv.guide.spiral(float(body.get("step_deg", 1.0)),
+                                                float(body.get("speed_dps", 0.3)),
+                                                float(body.get("max_radius_deg", 4.0))))
+                elif path == "/api/guide/stop" and srv.guide is not None:
+                    self._json(srv.guide.stop())
                 elif path == "/api/os_upgrade":
                     self._json(srv.start_os_upgrade())
                 elif path == "/api/network/switch" and srv.network is not None:
@@ -1009,7 +1049,13 @@ def main(argv=None) -> None:
     network = {"auto": WifiNetwork, "sim": FakeNetwork}.get(a.network)
     srv = CameraServer(source, a.host, a.port, quality=a.quality, mount=mount,
                        imu=make_imu(a.source, a.remote_url) if a.imu == "auto" else None,
-                       network=network() if network else None).start()
+                       network=network() if network else None)
+    if mount is not None:
+        from roboscope.mount.guide import make_guide
+        srv.guide = make_guide(mount, srv.locate,
+                               view=(lambda: srv.settings.view,
+                                     lambda v: srv.update_settings({"view": v})))
+    srv.start()
     try:
         while True:
             time.sleep(3600)

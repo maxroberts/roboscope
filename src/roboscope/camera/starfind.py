@@ -16,15 +16,20 @@ Details:
     in the native integer dtype, and only subsamples and the small centroid window
     become float. On the Zero, per binned frame: bin_bayer ~70 ms, find_star ~170 ms.
 
-    `find_star` is built for a narrow field with one bright, isolated star (what the
-    alignment session's star selection guarantees):
+    `find_star` is built for a narrow field with one bright, isolated object (what the
+    alignment session's star selection guarantees, or a planet the guide tracks):
       1. Background and noise come from a 1-in-16 subsample: median and MAD × 1.4826.
          Accurate while the star covers a small part of the frame.
       2. A 2×2 minimum filter suppresses isolated hot pixels, then block sums find the
          brightest region coarsely.
       3. In a window around it, pixels more than k·σ above background (excluding
          isolated single pixels) give an intensity-weighted centroid. The window is
-         re-centred on the centroid once, so a star near a block edge isn't clipped.
+         re-centred on the centroid until it moves < 0.5 px, and doubled (up to
+         `max_window`) while the detection touches the window's edge, so an extended
+         object (a planet, or an out-of-focus or saturated source) is measured whole.
+         Before 2026-12-04 the window was fixed (±12 px) and re-centred once: a
+         ~26 px defocused LED was clipped, and its centroid snapped to the 8 px block
+         grid in ~30 sensor-px jumps, under-reporting its motion several-fold.
       4. The detection needs ≥ `min_pixels` pixels and SNR ≥ `min_snr`, where
          SNR = flux / (σ·√npix), a background-limited estimate.
     Coordinates are pixel centres: (0, 0) is the centre of the top-left pixel, x right,
@@ -86,17 +91,20 @@ def frame_stats(img: np.ndarray, step: int = 4) -> tuple[float, float]:
 
 def find_star(img: np.ndarray, k_sigma: float = 5.0, block: int = 8, window: int = 12,
               min_pixels: int = 3, min_snr: float = 7.0,
-              saturation: float | None = None) -> StarFix | None:
+              saturation: float | None = None, max_window: int = 64,
+              max_iter: int = 8) -> StarFix | None:
     """Centroid of the brightest star in `img`, or None if nothing passes the cuts.
 
     Args:
         img: 2-D array (analysis grid).
         k_sigma: per-pixel detection threshold above background, in σ.
         block: block size (px) for the coarse search.
-        window: half-size (px) of the centroiding window.
+        window: starting half-size (px) of the centroiding window.
         min_pixels: minimum connected-ish pixels above threshold (rejects hot pixels).
         min_snr: minimum flux/(σ·√npix).
         saturation: pixel value at which a pixel is clipped; sets `saturated`.
+        max_window: largest half-size the window grows to for an extended object.
+        max_iter: most window passes (re-centring and growing).
     """
     img = np.asarray(img)
     h, w = img.shape
@@ -116,9 +124,10 @@ def find_star(img: np.ndarray, k_sigma: float = 5.0, block: int = 8, window: int
     cy, cx = by * block + block / 2, bx * block + block / 2
 
     fix = None
-    for _ in range(2):                                    # re-centre once
-        y0, y1 = max(0, int(cy) - window), min(h, int(cy) + window + 1)
-        x0, x1 = max(0, int(cx) - window), min(w, int(cx) + window + 1)
+    half = window
+    for it in range(max_iter):          # re-centre; grow while the object is clipped
+        y0, y1 = max(0, int(cy) - half), min(h, int(cy) + half + 1)
+        x0, x1 = max(0, int(cx) - half), min(w, int(cx) + half + 1)
         win = img[y0:y1, x0:x1].astype(np.float32) - bg
         mask = win > k_sigma * noise
         # Drop isolated pixels: a real star has a neighbour above threshold.
@@ -134,11 +143,20 @@ def find_star(img: np.ndarray, k_sigma: float = 5.0, block: int = 8, window: int
         wts = np.where(mask, win, 0.0)
         flux = float(wts.sum())
         yy, xx = np.mgrid[y0:y1, x0:x1]
+        px, py = cx, cy
         cx, cy = float((wts * xx).sum() / flux), float((wts * yy).sum() / flux)
         peak = float(img[y0:y1, x0:x1].max())
         snr = flux / (noise * np.sqrt(npix))
         fix = StarFix(cx, cy, flux, peak, npix, float(snr), bg, noise,
                       saturation is not None and peak >= saturation)
+        # Clipped by the window (not by the frame's own edge): grow the window.
+        clipped = ((y0 > 0 and mask[0].any()) or (y1 < h and mask[-1].any())
+                   or (x0 > 0 and mask[:, 0].any()) or (x1 < w and mask[:, -1].any()))
+        if clipped and half < max_window:
+            half = min(max_window, half * 2)
+            continue
+        if it >= 1 and abs(cx - px) < 0.5 and abs(cy - py) < 0.5:
+            break
     if fix is None or fix.snr < min_snr:
         return None
     return fix

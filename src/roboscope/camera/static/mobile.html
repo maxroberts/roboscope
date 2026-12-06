@@ -5,7 +5,7 @@
   compare; the user chose to keep it. Phones opening "/" are sent here (index.html's
   <head> script); "full page" keeps this phone on the full page until /m is opened
   again (localStorage "roboscope.page"; opening /m clears it). Same server and APIs.
-  The stream, steering, IMU, network and message logic is shared with the full page in
+  The stream, steering, IMU, network, tracking and message logic is shared with the full page in
   static/common.js (RS); this file keeps the layout and wiring.
 
   Layout, one column for a phone held upright:
@@ -21,6 +21,9 @@
       axis 0.6 s after its last heartbeat, so a dropped network or a closed tab stops
       it too; leaving the tab (blur, visibilitychange, pagehide) stops both axes.
       Touch: touch-action none, no text selection or long-press menu on the pad.
+    - Tracking (with a mount): the full page's Tracking panel (RS.guidePanel), as a
+      row of buttons, the spiral search's step/speed/radius and button, and a status
+      list.
     - Messages (only while there are any): the same lines as the full page's box
       (refused command, calibration hint, mount error and last events, rejected
       setting, camera error, browser error) with Clear (POST /api/mount/clear_events).
@@ -104,6 +107,7 @@
   dl.kv { display:grid; grid-template-columns:auto 1fr; gap:2px 10px; margin:0; font-size:14px; }
   dl.kv dt { color:var(--dim); } dl.kv dd { margin:0; text-align:right; font-variant-numeric:tabular-nums; }
   .row { display:flex; gap:8px; flex-wrap:wrap; }
+  .spiral { margin-top:8px; align-items:center; } .spiral input { width:52px; }
 </style>
 </head>
 <body>
@@ -133,6 +137,27 @@
   </div>
   <div class="pills" id="m_pills"></div>
   <div id="m_status" class="dim"></div>
+</section>
+
+<section class="card" id="guide" hidden>
+  <h2>Tracking</h2>
+  <div class="row">
+    <button data-guide="calibrate" type="button">Calibrate</button>
+    <button data-guide="closed" type="button">Track</button>
+    <button data-guide="open" type="button">Open loop</button>
+    <button data-guide="sky" type="button">Open (sky)</button>
+    <button data-guide="reacquire" type="button">Re-acquire</button>
+    <input data-find type="text" placeholder="planet or star" size="9">
+    <button data-guide="find" type="button">Find</button>
+    <button data-guide="stop" type="button">Stop</button>
+  </div>
+  <div class="row spiral">
+    <label>step <input data-spiral="step" type="number" inputmode="decimal" value="1" step="any">°</label>
+    <label>speed <input data-spiral="speed" type="number" inputmode="decimal" value="0.3" step="any">°/s</label>
+    <label>out to <input data-spiral="radius" type="number" inputmode="decimal" value="4" step="any">°</label>
+    <button data-guide="spiral" type="button">Spiral search</button>
+  </div>
+  <dl id="g_status"></dl>
 </section>
 
 <section class="card" id="messages" hidden>
@@ -259,6 +284,7 @@ async function poll() {
     list($("status"), {"capture fps": s.fps, "CPU °C": s.temperature_c, camera: s.info.model});
     $("imu_box").hidden = !s.imu;
     if (s.mount !== mountOn) { mountOn = !!s.mount; $("mount").hidden = $("chip_mount").hidden = !mountOn; pollMount(); }
+    if ($("guide").hidden === !!s.guide) { $("guide").hidden = !s.guide; guide.poll(); }
   } catch (e) { $("error").textContent = "status: " + e; }
 }
 poll(); setInterval(poll, 2000);
@@ -326,6 +352,9 @@ async function pollImu() {
 }
 setInterval(pollImu, 500);
 $("imu_zero").addEventListener("click", () => { imu.zero(); pollImu(); });
+
+// ---- Tracking (RS.guidePanel; shown when status.guide) ----
+const guide = RS.guidePanel($("guide"), $("g_status"), t => { $("m_set_error").textContent = t; });
 
 // ---- Network (RS.networkPanel) ----
 RS.networkPanel({box: $("net_box"), cur: $("net_cur"), btns: $("net_btns"), msg: $("net_msg"), sum: $("net_sum")}, "/m", "phone");

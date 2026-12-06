@@ -2,7 +2,8 @@
 
 Details:
     Frames are Gaussian stars on a flat background with Gaussian read noise, plus hot
-    pixels where a test needs them. Accuracy targets are loose multiples of the
+    pixels where a test needs them, and flat discs (an out-of-focus LED or a planet)
+    for extended objects, which must be measured whole as they move. Accuracy targets are loose multiples of the
     theoretical centroid error (~FWHM/SNR), so they test for bias, not luck.
 """
 
@@ -93,3 +94,27 @@ def test_frame_bins_raw_lazily():
     f = Frame(None, 4, 1, 0, 1000.0, 1.0, 4092.0, raw=raw)
     assert f.image_ is None                       # nothing binned at capture
     assert f.image[0, 0] == 0 + 1 + 4 + 5 and f.raw is None
+
+
+def disc_frame(x, y, radius=13.0, level=4000.0, shape=(486, 648), bg=500.0, noise=5.0, seed=0):
+    """A flat, saturated disc (an out-of-focus LED, or a planet), wider than the window."""
+    rng = np.random.default_rng(seed)
+    yy, xx = np.mgrid[:shape[0], :shape[1]]
+    disc = np.where((xx - x) ** 2 + (yy - y) ** 2 <= radius ** 2, level, 0.0)
+    return (bg + disc + rng.normal(0, noise, shape)).astype(np.float32)
+
+
+def test_extended_object_centroid_follows_motion():
+    # A 26 px disc moved in 1.3 px steps: the centroid must follow it smoothly (the
+    # fixed ±12 px window used to snap to the 8 px block grid).
+    for i in range(12):
+        x, y = 300.0 + 1.3 * i, 200.0 + 0.7 * i
+        fix = find_star(disc_frame(x, y))
+        assert fix is not None
+        assert abs(fix.x - x) < 0.3 and abs(fix.y - y) < 0.3, (i, fix.x, fix.y)
+
+
+def test_large_disc_measured_whole():
+    fix = find_star(disc_frame(320.0, 240.0, radius=40.0))
+    assert abs(fix.x - 320) < 0.3 and abs(fix.y - 240) < 0.3
+    assert fix.npix == pytest.approx(np.pi * 40 ** 2, rel=0.05)

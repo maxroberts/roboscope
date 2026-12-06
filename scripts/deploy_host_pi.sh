@@ -14,6 +14,8 @@
 #      catalog and ephemeris the tests need) to ~/roboscope on the 3B+, runs
 #      `uv sync --dev` there, then restarts the camera hub (a user service, so no sudo). Files deleted from the repo are deleted on the Pi too,
 #      except under data/, where the Pi may keep files of its own (logs, frames).
+#      data/guide/ (the hub's tracking calibrations and logs) isn't copied either way,
+#      so calibrations from simulator runs here never reach the Pi.
 # The repo is the source of truth: edit files here, then re-run this script.
 #
 # Usage: scripts/deploy_host_pi.sh [--code-only] [host] [camera_host]
@@ -55,7 +57,7 @@ fi
 echo "### 3. code"
 rsync -a --delete --exclude .venv --exclude .git --exclude __pycache__ \
     --exclude .pytest_cache --exclude .ipynb_checkpoints --exclude .DS_Store \
-    --filter 'P data/***' \
+    --exclude /data/guide/ --filter 'P data/***' \
     -e "ssh -o BatchMode=yes" "$ROOT/" "$USER_ON_PI@$HOST:roboscope/"
 "${SSH[@]}" "$USER_ON_PI@$HOST" 'cd roboscope && ~/.local/bin/uv sync --dev \
     && systemctl --user daemon-reload \

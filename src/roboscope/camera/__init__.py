@@ -27,7 +27,9 @@ Details:
         orientation (shown rotated 180° by default, with horizontal/vertical flips on
         top) and the lens-shading choice.
         With `--mount /dev/ttyACM0` the UI also steers the mount
-        (`roboscope.mount.jog`, imported only then, so the Zero never needs it).
+        (`roboscope.mount.jog`, imported only then, so the Zero never needs it), and
+        its Tracking panel runs camera-based calibration and tracking
+        (`roboscope.mount.guide`, built on the hub's own locate).
         The UI is two pages sharing `static/common.js`: the full page `/`
         (`static/index.html`) and the phone page `/m` (`static/mobile.html`), where
         phones are sent. With `--network auto` (the hub) the UI's Network panel shows the 3B+'s Wi-Fi

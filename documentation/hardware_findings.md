@@ -1714,3 +1714,46 @@ messages:
     short cable, the converter's voltage under that load, and the bench supply's
     current at each phase.
 
+
+## 2026-12-04: camera calibration and backlash on an outdoor LED (afternoon)
+Setup: the rig outdoors, aimed at a small LED 5–100 ft away (far out of focus), first
+hardware runs of the new tracking code (`mount/guide.py`). Daylight; the LED was nowhere
+near the Sun. **The mount's 12 V battery was at ~10 V** (the user read it afterwards),
+so the azimuth results below may be partly a power problem; repeat on a full battery.
+Data: `data/backlash_20261204_162401.json` (run 1) and `_163855.json` (run 2), from
+`/tmp/backlash.py` on the 3B+ (per axis, legs −,+,−,+ at 0.01°/s until the image moved
+120 px or the encoder 0.6°; encoder and centroid ~2.5×/s).
+- **Locate speed:** 0.9–2.1 s per fix in the fast view (the camera switches to raw
+  frames for each one), 0.30–0.46 s in the raw view. The guide now switches the view
+  to raw while it runs.
+- **First calibration attempt failed (az run 6 px/s instead of ~80):** azimuth's gear
+  slack wasn't taken up although its last move was +. The guide now takes up slack
+  explicitly before each calibration run and at the start of tracking.
+- **Star finder bug (fixed):** the defocused LED (~340 sensor px across) was wider than
+  `find_star`'s fixed ±12 px window, so its centroid snapped to the 8 px block grid in
+  ~30 sensor-px jumps and under-reported motion several-fold (run 1, discarded). It also
+  put the page's green box off the LED. The window now grows while the object is
+  clipped and re-centres until stable; afterwards the LED's centroid was steady to
+  ±1 px and the box sat on it (user). Saturn (rings ~45″) needs the same.
+- **Run 2, altitude (consistent):** after every reversal a dead zone of
+  **0.023–0.025° (~87″) of encoder travel**, then ~1,500 px/° of image motion, the
+  same in both directions. A first altitude backlash figure, with the tube freshly
+  rebalanced afterwards (heavy new load at one end).
+- **Run 2, azimuth (anomalous):** − legs moved the image ~90 px in the first 0.17°
+  and then **stalled** (≈15 px over the next 0.43° while the encoder kept counting);
+  + legs showed a **0.43° dead zone** before moving; the moving rate was only ~540 px/°
+  (vs ~1,500 for altitude, which should be similar near the horizon). Motion that stops
+  while the encoder counts suggests the tube lagging the motor (az lock/clutch slip,
+  or drag), consistent with 2026-12-03's bumps that shifted pointing without encoder
+  change. The user then tightened the az lock further ("it was pretty tight") and
+  rebalanced the tube. Not yet retested.
+- **Image scale doesn't match prime focus:** ~1,500 px per degree of altitude
+  (≈2.4″/px, a ~1.7°×1.3° field), against ~8,200 px/° expected for the bare sensor at
+  the 660 mm focus (0.44″/px, ~0.3° field). Open: is the camera's own lens fitted, or
+  is the optical setup different from what the docs assume? The guide measures the
+  scale itself, so tracking doesn't depend on the answer, but the docs' "~0.3° field"
+  may be wrong.
+- Wi-Fi: the user saw lag and continued motion after release on the phone; this Mac
+  had a clean link (4 ms, no loss). Separately, the uv-installed Python on this Mac
+  got "No route to host" to the 3B+ while curl worked (macOS Local Network
+  permission), so test scripts now run on the 3B+ against localhost.

@@ -17,8 +17,8 @@ from roboscope.calibration import DEFAULT_PATH, HardwareCalibration
 def test_committed_file_loads_and_has_measured_cpd():
     cal = HardwareCalibration.load(DEFAULT_PATH)
     cpd = cal.counts_per_degree()
-    assert cpd == {"az": 3085.0, "alt": 4230.0}
-    assert cal.get("mount", "counts_per_degree", "az").sigma == 75.0
+    assert cpd == {"az": 3100.0, "alt": 4091.0}         # from Saturn tracking, 2026-12-04
+    assert cal.get("mount", "counts_per_degree", "az").sigma == 31.0
     assert not cal.get("mount", "backlash_counts", "az").known      # explicit gap
 
 
@@ -30,13 +30,13 @@ def test_absorb_scale_folds_sa_into_counts(tmp_path):
     model.params.update(SA=0.02, SE=-0.01, IA=1.0)
     new = cal.absorb_scale(model, "test fit")
     # true = counts/cpd_old * (1 + SA)  ==  counts/cpd_new
-    assert new["az"] == pytest.approx(3085.0 / 1.02)
-    assert new["alt"] == pytest.approx(4230.0 / 0.99)
+    assert new["az"] == pytest.approx(3100.0 / 1.02)
+    assert new["alt"] == pytest.approx(4091.0 / 0.99)
     assert model.params["SA"] == 0 and model.params["SE"] == 0 and model.params["IA"] == 1.0
     cal.save()
     again = HardwareCalibration.load(path)
     m = again.get("mount", "counts_per_degree", "az")
-    assert m.value == pytest.approx(3085.0 / 1.02, abs=0.01) and "previous 3085.0" in m.note
+    assert m.value == pytest.approx(3100.0 / 1.02, abs=0.01) and "previous 3100.0" in m.note
 
 
 def test_pointing_model_uses_known_hardware_terms(tmp_path):
@@ -52,6 +52,7 @@ def test_camera_frame_requires_scale(tmp_path):
     path = tmp_path / "cal.json"
     shutil.copy(DEFAULT_PATH, path)
     cal = HardwareCalibration.load(path)
+    cal.set(("cameras", "narrow", "scale_arcsec_px"), None, None, "test: cleared")
     with pytest.raises(ValueError, match="not calibrated"):
         cal.camera_frame("narrow")
     cal.set(("cameras", "narrow", "scale_arcsec_px"), 0.35, 0.005, "test")
@@ -73,5 +74,5 @@ def test_save_is_compact_and_roundtrips(tmp_path):
     c = HardwareCalibration.load(DEFAULT_PATH)
     c.save(tmp_path / "c.json")
     text = (tmp_path / "c.json").read_text()
-    assert '"az": {"value": 3085.0' in text                  # one line per measurement
+    assert '"az": {"value": 3100.0' in text                  # one line per measurement
     assert HardwareCalibration.load(tmp_path / "c.json").data == c.data

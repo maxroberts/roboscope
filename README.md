@@ -17,8 +17,11 @@ the mount's backlash, slip and alignment errors.
   - Hub gotos (the mount adapter): backlash-consistent final approach; 2° moves in
     5–7 s, ending within 0.0075° by the encoders; cancelled by Stop; ±10° window
     (2026-11-30).
-- **Simulation only:** the sky model and star alignment (`HubMount` connects
-  alignment to the hub's gotos, but no session has run on the hardware yet).
+- **Simulation only:**
+  - the sky model and star alignment (`HubMount` connects alignment to the hub's
+    gotos, but no session has run on the hardware yet);
+  - camera-based calibration and tracking (`mount/guide.py`, the page's Tracking
+    panel; built 2026-12-04 for the first night, on Saturn).
 - **Not done yet:** the camera hasn't seen a star. Backlash, slip, plate scale and the
   pointing model's hardware terms are unmeasured.
 - **Next:**
@@ -72,7 +75,9 @@ which gets frames from the camera Zero over USB. Open **http://roboscope.local/*
 laptop or phone on the same network as the 3B+: home Wi-Fi (also http://192.168.0.197/)
 or the phone hotspot (also http://172.20.10.14/). Phones get the phone layout `/m`
 ("full page" switches back); the tube IMU's plots are at `/imu`. The Mount panel steers
-the telescope: hold ▲▼◀▶ (or the arrow keys) to move, release to stop. The Network
+the telescope: hold ▲▼◀▶ (or the arrow keys) to move, release to stop. The Tracking
+panel holds a target in view: centre it (last moves ▶ and ▲), Calibrate (~15 s, each
+axis moves ~0.05°), then Track; nudges with the pad re-centre it, ■ stops. The Network
 panel moves the 3B+ between home Wi-Fi and the hotspot. There is no login: anyone on
 that network can use the page and steer the mount (the user's choice, 2026-12-04).
 
@@ -160,6 +165,9 @@ steered, and the page's Stop cancels them.
     - any jog, Stop or calibrate cancels them;
     - the hub doesn't know where the sky is, so the Sun check is the caller's
       (`AlignmentSession` does it).
+
+    Scripted rates (`track_*`, used by `guide.py`) run in the same window; a held
+    button overrides its axis and returns it to the rate on release; ■ ends them.
   - `goto.py`: `run_goto`, the backlash-consistent goto:
     - slew to a pre-point 0.5° short of the target;
     - approach at 0.25°/s, always in + on both axes, so gear slack is taken up the
@@ -168,6 +176,18 @@ steered, and the page's Stop cancels them.
 
     On the hardware (2026-11-30): 2° gotos in 5–7 s, ending within 0.0075° by the
     encoders (true pointing still needs the camera).
+  - `guide.py`: `Guide`, the hub's camera-based calibration and tracking (`/api/guide*`,
+    the page's Tracking panel), built on `MountJog`'s scripted rates and the hub's
+    locate. It needs no site or alignment:
+    - calibration: the target's drift with the motors stopped, then each axis (after
+      taking up its gear slack in + until the image really moves) run alone in +, give J (image px per mount degree), the plate scale, roll, and the axis
+      rates that cancel the drift; rejected if an axis barely moves the image or the
+      axes aren't roughly perpendicular; saved in `data/guide/` on the Pi;
+    - tracking: first each one-direction axis takes up its slack in its tracking
+      direction; then those rates open loop, or closed loop on the centroid (PI on the
+      pixel error through J⁻¹), each axis driven in one direction only to keep
+      backlash out (an axis with a near-zero rate may correct both ways); logs each
+      step to a CSV.
   - The handbox path (`driver.py`) is kept for reference and diagnostics. With it, the
     handbox does its own gotos and tracking, and roboscope only corrects it. Commands
     marked *unverified* in `driver.py` still need confirming on hardware.
@@ -229,8 +249,8 @@ steered, and the page's Stop cancels them.
       (`starfind.py`, numpy only) and serves the UI on all its IPv4 addresses, port
       47623, with port 80 redirected to it (http://roboscope.local/; no login). With `--mount` it
       also serves `/api/mount*` for the page's Mount panel and for gotos
-      (`mount/jog.py`, `mount/goto.py`), and holds the Uno's serial port while it
-      runs. With `--network auto` the page's Network panel shows the 3B+'s Wi-Fi and
+      (`mount/jog.py`, `mount/goto.py`), and `/api/guide*` for the Tracking panel
+      (`mount/guide.py`), and holds the Uno's serial port while it runs. With `--network auto` the page's Network panel shows the 3B+'s Wi-Fi and
       switches between home and the phone hotspot (`network.py`; the switch runs in
       the root helper `roboscope-wifi`, which returns to the previous network if the
       new one doesn't come up within 30 s).
@@ -238,7 +258,7 @@ steered, and the page's Stop cancels them.
     - browsers directly at http://roboscope.local/: the full page (`static/index.html`)
       and the phone page `/m` (`static/mobile.html`, where phones are sent), sharing
       `static/common.js` (stream, hold-to-move steering and its safety rules, IMU
-      readout, Network panel);
+      readout, Network and Tracking panels);
     - `CameraClient` (`client.py`), whose `locate()` is `AlignmentSession`'s star
       finder (`connect()`: direct on the 3B+, SSH tunnel to `roboscope.local`
       elsewhere);
@@ -251,8 +271,8 @@ steered, and the page's Stop cancels them.
   - `SyntheticSource` simulates the camera for tests and for running the UI without
     the Pis. `tests/test_camera_remote.py` runs the Zero → hub chain in one process.
 - Planned packages (see the plan):
-  - `motion`: slip detection, tracking and cable-wrap limits (backlash-consistent
-    gotos already exist, in `mount/goto.py`);
+  - `motion`: slip detection and cable-wrap limits (backlash-consistent gotos and
+    camera-based tracking already exist, in `mount/goto.py` and `mount/guide.py`);
   - `solve`;
   - `safety`.
 
@@ -261,6 +281,8 @@ steered, and the page's Stop cancels them.
 - `tests/`: pytest suite, all without hardware:
   - the handbox protocol and driver;
   - the motor controller, steering and gotos against `SimulatedController`;
+  - calibration and tracking against a simulated sky camera on it
+    (`test_mount_guide.py`);
   - sky, alignment and calibration;
   - the camera server, hub chain and star finder (`SyntheticSource`);
   - the Pi maintenance scripts.

@@ -107,7 +107,10 @@ experimental results are in `documentation/hardware_findings.md`.
   steers the mount (`roboscope.mount.jog`) and the hub runs scripted gotos
   (POST /api/mount/goto, `mount/goto.py`; `align.HubMount` for alignment), kept
   within ±10° (mount.test_motion_limit_deg) of where the page last steered, with
-  firmware limits. The tube IMU (MinIMU-9 v3 on the Zero's I2C, `camera/imu.py`) is
+  firmware limits. Its Tracking panel (`mount/guide.py`, /api/guide*) calibrates on
+  a centred target and tracks it (open loop or on the camera), one direction per
+  axis, through MountJog's scripted rates in the same window; calibrations and
+  tracking logs go to data/guide/ on the Pi (not synced by deploys). The tube IMU (MinIMU-9 v3 on the Zero's I2C, `camera/imu.py`) is
   sampled by the Zero's server, forwarded by the hub, and plotted at `/imu`. The hub then holds the Uno's port, so
   `systemctl --user stop roboscope-camera` on the 3B+ before scripts that open the Uno
   (mc_bench_test.py etc.). For that supervised tool only, the user lifted the soft

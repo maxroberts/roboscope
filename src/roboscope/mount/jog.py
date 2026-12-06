@@ -2,7 +2,7 @@
 
 Details:
     `MountJog` owns a `MotorController` (the Uno on the host Pi) for the camera hub
-    (`roboscope.camera.server --mount DEVICE`). Two ways to move:
+    (`roboscope.camera.server --mount DEVICE`). Three ways to move:
       - **Manual steering.** The browser sends `jog(axis, direction, speed)`
         repeatedly while a direction button is held (heartbeats, every ~0.2 s), and
         `stop()` on release, so a person can steer the telescope by eye from the live
@@ -11,6 +11,9 @@ Details:
         consistent move to target mount angles, run in a background thread by
         `goto.run_goto`. This is what `AlignmentSession` drives, through
         `align.HubMount` and `CameraClient.mount_goto`. See "Goto safety" below.
+      - **Scripted rates** (`track_start`, `track_rates`, `track_end`): both axes at
+        constant, script-set speeds until changed. `roboscope.mount.guide` uses them
+        for camera calibration runs and tracking. See "Scripted rates" below.
     Positions are mount degrees from the controller's zero, not sky coordinates.
 
     Safety, as specified by the user for this manual tool (2026-11-26):
@@ -49,6 +52,27 @@ Details:
       - The firmware's own checks still apply, and a firmware event during a goto
         stops it and marks it failed.
 
+    Scripted rates (calibration and tracking; the same rules as gotos where they apply):
+      - **Travel window.** Started inside the window around the anchor (as for gotos;
+        the current position if there is none), with firmware soft limits at anchor ±
+        `limit_deg` while they run. The loop ends them once an axis is more than
+        `limit_deg` − EDGE_MARGIN_DEG from the anchor. Each |rate| is capped at
+        MAX_TRACK_DPS (0.05°/s, ~12× sidereal), or at a caller's higher cap up to
+        MAX_SWEEP_DPS (1°/s; the spiral search).
+      - **Manual nudges work on top.** A held page button overrides its axis; on
+        release (the page's one-axis stop, or heartbeats ending) the axis returns to
+        its scripted rate and the window re-anchors where the nudge ended. So the
+        person can re-centre without ending tracking.
+      - **Stop of both axes ends them** (the ■ button, Space/Esc, the page losing
+        focus while a button is held), as do a goto, encoder calibration, a firmware
+        stop event (limit, watchdog, uncommanded motion; not the notes) or the
+        firmware stopping an axis. `track_state` (status "track") says why.
+      - No Sun check here either; see roboscope.mount.guide for why tracking needs
+        none.
+    `last_dir` records the sign of each axis's last commanded motion (jog, goto
+    approach, scripted rate); the guide's calibration uses it to check that the gear
+    slack is taken up in +.
+
     Speeds are in degrees/s per axis, clamped to the firmware's cap (MAX_CPS counts/s
     ÷ counts per degree: Az ≈ 3.89°/s, Alt ≈ 2.84°/s with the 2026-11-24 calibration).
     The cap was raised from 1300 counts/s to 6500 on 2026-11-26 (the AudioStar
@@ -69,8 +93,9 @@ Details:
     page's Clear messages, POST /api/mount/clear_events) hides those so far; it only
     changes what status shows, not the controller's own event list.
 
-    Used by: roboscope.camera.server (the /api/mount endpoints). Tested with
-    `SimulatedController` (tests/test_mount_jog.py, tests/test_mount_goto.py).
+    Used by: roboscope.camera.server (the /api/mount endpoints) and
+    roboscope.mount.guide (scripted rates). Tested with `SimulatedController`
+    (tests/test_mount_jog.py, tests/test_mount_goto.py, tests/test_mount_guide.py).
 """
 
 import logging
@@ -92,10 +117,12 @@ UNLIMITED_COUNTS = 1_000_000_000      # ~236,000° or more: no soft limit (fits 
 DEFAULT_SPEED_DPS = 1.0         # the user asked for a default at the fast end (1°/s)
 DEFAULT_LIMIT_DEG = 10.0        # goto travel window (config mount.test_motion_limit_deg)
 EDGE_MARGIN_DEG = 1.0           # gotos stay this far inside the firmware limits
+MAX_TRACK_DPS = 0.05            # scripted-rate cap: ~12× sidereal; tracking needs ≲ 2×
+MAX_SWEEP_DPS = 1.0             # cap a caller may ask for instead (the spiral search)
 
 
 class MountJog:
-    """Hold-to-move steering and gotos on top of a MotorController (see module notes).
+    """Hold-to-move steering, gotos and scripted rates on a MotorController (module notes).
 
     Args:
         open_controller: returns a connected MotorController; called by the loop (and
@@ -130,6 +157,16 @@ class MountJog:
         self._speed = {a: 0.0 for a in AXES}  # what we commanded, deg/s (0 = stopped)
         self._sent = {a: 0.0 for a in AXES}   # monotonic time of that command
         self._deadline = {a: 0.0 for a in AXES}
+        self._held = {a: False for a in AXES}  # a page button is held on this axis
+        self.last_dir = {a: 0 for a in AXES}  # sign of the last commanded motion (0: none)
+        self.last_manual = 0.0                # monotonic time of the last jog heartbeat
+        self.pos_t = 0.0                      # monotonic time `pos` was read
+        # Identifies the encoders' current zero: changes whenever positions re-zero
+        # (each connect resets the Uno; CAL zeroes them). Used by the guide's lock.
+        self.frame_id = ""
+        # Scripted rates (track_*): {"owner", "rates" (deg/s), "n_events"} while active.
+        self._track: dict | None = None
+        self.track_state: dict = {"state": "idle"}
         self._lock = threading.Lock()
         self.running = True
         self._thread = threading.Thread(target=self._loop, daemon=True, name="mount-jog")
@@ -166,20 +203,38 @@ class MountJog:
         v = direction * min(float(speed_dps), self.max_speed(axis))
         with self._lock:
             self._cancel_goto_locked("jog")
-            self.anchor = None                # a manual move: the next goto re-anchors
+            if self._track is None:
+                self.anchor = None            # a manual move: the next goto re-anchors
             if v != self._speed[axis]:
                 mc.set_speed(axis, v)
                 self._speed[axis], self._sent[axis] = v, time.monotonic()
+            self._held[axis] = True
+            self.last_dir[axis] = direction
+            self.last_manual = time.monotonic()
             self._deadline[axis] = time.monotonic() + self.hold_s
         return self.status()
 
     def stop(self, axis: str | None = None) -> dict:
-        """Stop one axis or both, now (the page's release and Stop button)."""
+        """Stop one axis or both, now (the page's release and Stop button).
+
+        While scripted rates run (tracking), stopping one axis is a button release: that
+        axis goes back to its scripted rate and the window re-anchors; stopping both
+        (the ■ button, Space/Esc, the page losing focus) ends the scripted rates.
+        """
         mc = self.mc
         with self._lock:
+            if axis is not None and self._track is not None:
+                if axis not in AXES:
+                    raise ValueError("axis must be 'az' or 'alt'")
+                self._held[axis], self._deadline[axis] = False, 0.0
+                self.anchor = None                 # re-anchored by the loop's next poll
+                if mc is not None:
+                    self._apply_locked(mc, axis, self._track["rates"][axis])
+                return self.status()
             self._cancel_goto_locked("stop")
+            self._end_track_locked("stopped by Stop")
             for a in AXES if axis is None else (axis,):
-                self._speed[a], self._deadline[a] = 0.0, 0.0
+                self._speed[a], self._deadline[a], self._held[a] = 0.0, 0.0, False
             if mc is not None:
                 mc.stop(axis)
         return self.status()
@@ -197,6 +252,7 @@ class MountJog:
         try:
             leds = mc.calibrate()
             self.anchor = None                # CAL zeroes the positions
+            self.frame_id = f"cal-{time.time():.3f}"
             log.info("mount calibrated: %s", leds)
             self.pos = mc.position()          # so the reply shows calibrated, zeroed
         finally:
@@ -219,6 +275,8 @@ class MountJog:
             "goto": dict(self.goto_state),
             "goto_window": {"anchor": self.anchor, "limit_deg": self.limit_deg,
                             "usable_deg": self.limit_deg - EDGE_MARGIN_DEG},
+            "track": dict(self.track_state),
+            "last_dir": dict(self.last_dir),
         }
 
     def clear_events(self) -> dict:
@@ -285,8 +343,9 @@ class MountJog:
                             f"goto {name} {a} {v:.3f}° is {v - anchor[a]:+.3f}° from the "
                             f"anchor ({anchor[a]:.3f}°); the window is ±{usable:g}°. Steer "
                             f"there from the page first (that re-anchors)")
+            self._end_track_locked("stopped by a goto")
             for a in AXES:                    # stop any jog, hold the window in firmware
-                self._speed[a], self._deadline[a] = 0.0, 0.0
+                self._speed[a], self._deadline[a], self._held[a] = 0.0, 0.0, False
             mc.stop()
             for a in AXES:
                 mc.set_limits_deg(a, anchor[a] - self.limit_deg, anchor[a] + self.limit_deg)
@@ -323,6 +382,7 @@ class MountJog:
             off = {a: round(e, 4) for a, e in err.items() if abs(e) > tol}
             if off:
                 msg = f"ended outside the {tol}° tolerance: {off}"
+            self.last_dir = dict(self.goto_params.approach_dir)   # final motion: approach
         except GotoCancelled:
             state = "cancelled"
         except Exception as e:                     # ControllerError, or the port failed
@@ -362,10 +422,160 @@ class MountJog:
             except Exception as e:             # logged; the next connect lifts them again
                 log.error("could not lift the %s limit after a goto: %s", a, e)
 
+
+    # -- scripted rates (calibration runs and tracking, roboscope.mount.guide) ---
+
+    def track_start(self, owner: str, max_dps: float = MAX_TRACK_DPS) -> None:
+        """Begin scripted constant-rate motion for `owner` (e.g. "tracking"); axes at rest.
+
+        `max_dps` caps every rate (default MAX_TRACK_DPS; at most MAX_SWEEP_DPS, which
+        the spiral search uses). Rates are then set with `track_rates` and the mode
+        ends with `track_end`, or when Stop, a goto, encoder calibration or the window
+        ends it (see "Scripted rates" in the module notes). Cancels a running goto.
+
+        Raises:
+            ControllerError: not connected, busy, not calibrated, a board not answering.
+        """
+        mc = self.mc
+        if mc is None:
+            raise ControllerError(f"mount not connected: {self.error}")
+        if self.busy:
+            raise ControllerError(f"mount busy: {self.busy}")
+        with self._lock:
+            self._cancel_goto_locked(owner)
+            p = mc.position()
+            if not p.calibrated:
+                raise ControllerError("not calibrated: run Calibrate encoders first")
+            if not all(p.link.values()):
+                raise ControllerError("motor board not answering (mount off?)")
+            self._end_track_locked(f"replaced by {owner}")
+            for a in AXES:
+                if not self._held[a]:
+                    self._speed[a] = 0.0
+            mc.stop()
+            anchor = self.anchor or dict(p.degrees)
+            self._check_window(p.degrees, anchor)
+            for a in AXES:
+                mc.set_limits_deg(a, anchor[a] - self.limit_deg, anchor[a] + self.limit_deg)
+            self.anchor = anchor
+            self._track = {"owner": owner, "rates": {a: 0.0 for a in AXES},
+                           "n_events": len(mc.events),
+                           "max_dps": min(max(0.0, float(max_dps)), MAX_SWEEP_DPS)}
+            self.track_state = {"state": "running", "owner": owner,
+                                "rates_dps": {a: 0.0 for a in AXES}, "message": "",
+                                "started": time.time(), "finished": None}
+        log.info("scripted rates started for %s (anchor %s)", owner, anchor)
+
+    def track_rates(self, rates_dps: dict) -> None:
+        """Set the scripted rates (deg/s per axis; a missing axis keeps its rate).
+
+        Each |rate| is capped at the cap given to `track_start`. An axis whose page button is held keeps
+        the manual speed until release, then takes this rate.
+
+        Raises:
+            ValueError: a non-finite rate.
+            ControllerError: scripted rates aren't running (never started, or ended:
+                the message says why), or the firmware refused.
+        """
+        rates = {a: float(v) for a, v in rates_dps.items() if a in AXES}
+        if not all(math.isfinite(v) for v in rates.values()):
+            raise ValueError("rates must be finite")
+        mc = self.mc
+        with self._lock:
+            if self._track is None or mc is None:
+                raise ControllerError("tracking ended: " + self.track_state.get("message", ""))
+            cap = self._track["max_dps"]
+            rates = {a: max(-cap, min(cap, v)) for a, v in rates.items()}
+            self._track["rates"].update(rates)
+            self.track_state = {**self.track_state, "rates_dps": dict(self._track["rates"])}
+            for a, v in rates.items():
+                if not self._held[a]:
+                    self._apply_locked(mc, a, v)
+
+    def track_end(self, message: str = "") -> None:
+        """End scripted rates: stop the axes not held by a page button, lift the limits."""
+        with self._lock:
+            self._end_track_locked(message or "ended")
+
+    def track_active(self) -> bool:
+        """True while scripted rates are running."""
+        return self._track is not None
+
+    def manual_active(self) -> bool:
+        """True while a page button is held on either axis."""
+        return any(self._held.values())
+
+    def manual_since(self) -> float:
+        """Seconds since the last manual jog heartbeat (inf if none yet)."""
+        return time.monotonic() - self.last_manual if self.last_manual else math.inf
+
+    def _apply_locked(self, mc: MotorController, axis: str, v: float) -> None:
+        """Command `axis` to `v` deg/s if that's a change (caller holds `_lock`)."""
+        if v == self._speed[axis]:
+            return
+        if v:
+            mc.set_speed(axis, v)
+            self.last_dir[axis] = 1 if v > 0 else -1
+        else:
+            mc.stop(axis)
+        self._speed[axis], self._sent[axis] = v, time.monotonic()
+
+    def _end_track_locked(self, message: str) -> None:
+        """End scripted rates if running (caller holds `_lock`); see `track_end`."""
+        if self._track is None:
+            return
+        owner = self._track["owner"]
+        self._track = None
+        mc = self.mc
+        if mc is not None:
+            for a in AXES:
+                if not self._held[a]:
+                    try:
+                        self._apply_locked(mc, a, 0.0)
+                    except Exception as e:      # the port failed: the firmware watchdog stops it
+                        log.error("could not stop %s ending %s: %s", a, owner, e)
+            self._lift_limits(mc)
+        self.track_state = {**self.track_state, "state": "ended", "message": message,
+                            "finished": time.time()}
+        log.info("scripted rates for %s ended: %s", owner, message)
+
+    def _check_window(self, deg: dict, anchor: dict) -> None:
+        """Raise ControllerError if `deg` is outside the usable window around `anchor`."""
+        usable = self.limit_deg - EDGE_MARGIN_DEG
+        for a in AXES:
+            if abs(deg[a] - anchor[a]) > usable:
+                raise ControllerError(
+                    f"{a} is {deg[a] - anchor[a]:+.2f}° from the window's anchor; the "
+                    f"window is ±{usable:g}°. Steer back (or stop and restart tracking)")
+
+    def _track_poll_locked(self, mc: MotorController, p) -> None:
+        """The loop's checks on scripted rates (caller holds `_lock`): window, firmware
+        stops, and re-anchoring after a manual nudge."""
+        if self._track is None:
+            return
+        if stops := mc.stop_events(self._track["n_events"]):
+            self._end_track_locked(f"the controller stopped: {stops[-1]}")
+            return
+        for a in AXES:
+            if (not self._held[a] and self._speed[a] and self.pos_t > self._sent[a]
+                    and p.commanded_cps[a] == 0):
+                self._end_track_locked(f"the controller stopped {a}")
+                return
+        if self.anchor is None:                 # a nudge ended: the window follows it
+            self.anchor = dict(p.degrees)
+            for a in AXES:
+                mc.set_limits_deg(a, self.anchor[a] - self.limit_deg,
+                                  self.anchor[a] + self.limit_deg)
+        try:
+            self._check_window(p.degrees, self.anchor)
+        except ControllerError as e:
+            self._end_track_locked(f"reached the edge of the travel window ({e})")
+
     def close(self) -> None:
-        """Stop the loop and the mount (cancelling any goto), and close the port."""
+        """Stop the loop and the mount (cancelling any goto or tracking), close the port."""
         with self._lock:
             self._cancel_goto_locked("shutdown")
+            self._end_track_locked("hub shutting down")
         self.running = False
         self._thread.join(timeout=2)
         if self.mc is not None:
@@ -380,6 +590,7 @@ class MountJog:
         for a in AXES:
             mc.command(f"LIMIT {a} {-UNLIMITED_COUNTS} {UNLIMITED_COUNTS}")
         self.anchor = None                    # the Uno reset re-zeroed the positions
+        self.frame_id = f"connect-{time.time():.3f}"
         self.mc = mc
         log.info("mount connected: %s", mc.boot_line)
 
@@ -398,19 +609,29 @@ class MountJog:
                 now = time.monotonic()
                 with self._lock:                   # dead man's switch
                     for a in AXES:
-                        if self._speed[a] and now > self._deadline[a]:
-                            mc.stop(a)
-                            self._speed[a] = 0.0
-                            log.info("mount %s stopped: no heartbeat for %.1f s", a, self.hold_s)
+                        if self._held[a] and now > self._deadline[a]:
+                            self._held[a] = False
+                            if self._track is not None:
+                                # Released during tracking: back to the scripted rate,
+                                # and the window re-anchors where the nudge ended.
+                                self.anchor = None
+                                self._apply_locked(mc, a, self._track["rates"][a])
+                            else:
+                                mc.stop(a)
+                                self._speed[a] = 0.0
+                                log.info("mount %s stopped: no heartbeat for %.1f s",
+                                         a, self.hold_s)
                 t_read = time.monotonic()
                 p = mc.position()
                 with self._lock:
+                    self.pos, self.pos_t = p, t_read
                     # The firmware stopped an axis itself (limit, link): forget our speed,
                     # so the next heartbeat sends it again (and reports a refusal).
+                    # Scripted rates end instead (_track_poll_locked).
+                    self._track_poll_locked(mc, p)
                     for a in AXES:
                         if self._speed[a] and t_read > self._sent[a] and p.commanded_cps[a] == 0:
                             self._speed[a] = 0.0
-                self.pos = p
                 self.error = ("" if all(p.link.values())
                               else "motor board not answering (mount off?): "
                                    + ", ".join(a for a in AXES if not p.link[a]))

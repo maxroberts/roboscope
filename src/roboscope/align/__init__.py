@@ -22,9 +22,11 @@ Details:
     CameraFrame), a wide camera's plate solve (a direction directly), or the tube's
     accelerometer and magnetometer (coarse, large σ). They all become `Observation`s.
 
-    Not yet here: automatic camera-frame calibration (scale/roll from two exposures
-    with a known move between them), and a script that runs a session on the
-    hardware (`HubMount` + `CameraClient.locate`). Backlash is handled by the hub's goto (same final approach direction
+    Not yet here: a script that runs a session on the hardware (`HubMount` +
+    `CameraClient.locate`), and filling `CameraFrame` from a measurement. The hub's
+    tracking calibration (roboscope.mount.guide) now measures the camera's scale,
+    roll and parity against the mount axes; turning that into a `CameraFrame` is
+    still to do. Backlash is handled by the hub's goto (same final approach direction
     every time); its size is still unmeasured.
 """
 
