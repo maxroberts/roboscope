@@ -191,3 +191,16 @@ def test_http_client_and_hub_mount():
         assert p.alt_deg == pytest.approx(0.5, abs=FAST.tolerance_deg)
     finally:
         srv.stop()
+
+
+def test_goto_approach_direction_per_axis(jog):
+    # Engagement policy: a goto can finish each axis in the target's tracking direction.
+    j, sim = jog
+    j.goto(0.5, -0.3, approach={"az": 1, "alt": -1})
+    g = wait_goto(j)
+    assert g["state"] == "done", g
+    sp = last_speeds(sim)
+    assert sp["az"] > 0 and sp["alt"] < 0                      # final motion per axis
+    assert j.last_dir == {"az": 1, "alt": -1}
+    with pytest.raises(ValueError):
+        j.goto(0.1, 0.1, approach={"az": 2})

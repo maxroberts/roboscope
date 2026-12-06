@@ -25,11 +25,12 @@
         moves and a "goto" line while a scripted goto runs (POST /api/mount/goto, e.g.
         from align.HubMount: state, phase, target, travel window's anchor).
       Tracking (when status.guide, i.e. with a mount): RS.guidePanel. Calibrate,
-        Track (closed loop on the camera), Open loop, Open loop (sky), Re-acquire, Stop,
-        and Spiral search (step,
-        speed, radius; ■ stops it where the target appears); state, the calibration's
-        scale/roll/sidereal rates and checks, and the tracking error.
-        Pad nudges re-centre while tracking.
+        Track (closed loop), Open loop, Open loop (sky), Re-acquire, a target box with
+        Find, Stop, and Spiral search (step, speed, radius; in sky coordinates when the
+        target box has a name; ■ stops it where the target appears); state, the
+        calibration's checks, the lock, the tracking error and the open-loop drift.
+        While closed loop holds, the pad moves the hold point (RS.makeJog via
+        RS.guideHolding) instead of driving the motor.
       Tube IMU (when status.imu): a live readout from /api/imu (polled every 0.5 s,
         passive), board frame and uncalibrated: tilt change since the reference ("zero"
         sets it; the first reading otherwise), in arcmin; rotation rate (gyro minus its
@@ -228,7 +229,7 @@
       <button data-guide="stop" class="small" type="button">Stop</button></span></h2>
     <div class="spiral" title="spiral search from here: watch the view, press ■ when the target appears">
       step <input data-spiral="step" type="number" value="1" min="0.05" max="3" step="any">°
-      speed <input data-spiral="speed" type="number" value="0.3" min="0.01" max="1" step="any">°/s
+      speed <input data-spiral="speed" type="number" value="0.15" min="0.01" max="1" step="any">°/s
       out to <input data-spiral="radius" type="number" value="4" min="0.1" max="6" step="any">°
       <button data-guide="spiral" class="small" type="button">Spiral search</button></div>
     <dl id="g_status"></dl>

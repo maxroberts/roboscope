@@ -15,6 +15,8 @@ Details:
       - the hub waits for its upstream camera before opening the mount.
       - clear_events (the page's Clear messages): old firmware events hidden, later
         ones shown, the controller's own list untouched.
+      - a lost POS reply: the loop gives up within POLL_TIMEOUT_S, keeps polling and
+        logs the failure.
 """
 
 import json
@@ -189,3 +191,34 @@ def test_clear_events_hides_old_events_only():
         assert j.status()["events"] == mc.events[-3:]
     finally:
         srv.stop()
+
+
+def test_lost_poll_reply_is_retried_and_logged(caplog):
+    # A POS reply that never comes must not stall the loop past the firmware watchdog
+    # (2026-12-04: one did, and tracking stopped); the loop retries and logs it.
+    import logging
+    sim = SimulatedController()
+    real = sim._handle
+    dropped = {"n": 0}
+
+    def handle(line):
+        if line == "POS" and dropped["n"] < 1 and jog_ref and jog_ref[0].pos is not None:
+            dropped["n"] += 1
+            sim._last_host = time.monotonic()    # the command did reach the Uno
+            return                               # ... but its reply is lost
+        real(line)
+    sim._handle = handle
+    jog_ref = []
+    with caplog.at_level(logging.WARNING, logger="roboscope.mount.jog"):
+        j, _ = make_jog(sim)
+        jog_ref.append(j)
+        try:
+            t0 = time.monotonic()
+            while dropped["n"] == 0 and time.monotonic() - t0 < 3:
+                time.sleep(0.05)
+            p_before = j.pos
+            time.sleep(1.0)
+            assert dropped["n"] == 1 and j.pos is not p_before       # polling continued
+            assert any("mount poll failed" in r.message for r in caplog.records)
+        finally:
+            j.close()

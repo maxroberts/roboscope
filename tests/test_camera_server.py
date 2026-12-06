@@ -21,7 +21,9 @@ Details:
       - `SshTunnel`'s listen address (loopback by default, `bind` for LAN sharing) and
         `lan_address()`;
       - `preview_size` in `render_preview` (shrinks by max-pool, no double reduction for
-        frames that arrive reduced) and in settings validation.
+        frames that arrive reduced) and in settings validation;
+      - settings saved to `settings_file` and loaded after a restart; a corrupt file
+        falls back to the defaults.
 """
 
 import time
@@ -266,3 +268,17 @@ def test_ssh_tunnel_listen_address(monkeypatch):
     assert forwards == [f"127.0.0.1:{port}:127.0.0.1:47623", f"0.0.0.0:{port}:127.0.0.1:47623"]
     ip = client.lan_address()
     assert ip is None or ipaddress.IPv4Address(ip)
+
+
+def test_settings_survive_restart(tmp_path):
+    # A hub restart used to reset exposure and gain to the defaults (2026-12-04).
+    f = tmp_path / "camera_settings.json"
+    srv = CameraServer(SyntheticSource(), "127.0.0.1", 0, settings_file=f).start()
+    try:
+        srv.update_settings({"exposure_ms": 50.0, "gain": 5.0, "view": "raw"})
+    finally:
+        srv.stop()
+    srv2 = CameraServer(SyntheticSource(), "127.0.0.1", 0, settings_file=f)
+    assert (srv2.settings.exposure_ms, srv2.settings.gain, srv2.settings.view) == (50.0, 5.0, "raw")
+    f.write_text("not json")                         # a corrupt file: defaults, no crash
+    assert CameraServer(SyntheticSource(), "127.0.0.1", 0, settings_file=f).settings == CameraSettings()

@@ -1,94 +1,101 @@
-"""Camera-based calibration and tracking: hold a drifting target still in the camera's view.
+"""Finding and tracking targets with the camera and the sky model: calibration, closed-
+and open-loop tracking, spiral search, and re-acquire/find from a lock.
 
 Details:
-    The mount doesn't know where it points in the sky (no alignment yet), so this module
-    learns everything it needs from the camera. It runs in the camera hub on the 3B+
-    (`roboscope.camera.server --mount`, which builds it with `make_guide`), drives the
-    axes through `MountJog`'s scripted rates (`track_start/track_rates/track_end`), and
-    finds the target with the hub's own locate (`CameraServer.locate`: the brightest
-    object's centroid in a fresh frame, full-sensor pixels).
+    Runs in the camera hub on the 3B+ (`roboscope.camera.server --mount` builds it with
+    `make_guide`). Moves the mount through `MountJog`'s scripted rates
+    (`track_start/track_rates/track_end`) and its gotos; finds the target with the hub's
+    own locate (`CameraServer.locate`: the brightest object's centroid in a fresh frame,
+    full-sensor pixels). Served at /api/guide*; the page's Tracking panel drives it.
+    Used on the sky first on 2026-12-04 (documentation/first_night_2026-12-04.md).
 
-    **Calibration** (`Guide.calibrate`, POST /api/guide/calibrate), with the target
-    (e.g. Saturn) roughly centred and the mount stopped; about 15 s:
-      0. The hub's view switches to raw for the duration (locate is ~3× faster
-         there), and back afterwards; tracking does the same.
-      1. *Drift*: motors stopped; locates over `drift_s` give the target's image
-         velocity d (px/s), i.e. the sky's motion.
-      2. *Azimuth*, then *altitude*: first a **slack take-up** (`_take_up`): the axis
-         alone in + at `takeup_dps` until the image has moved `takeup_px` beyond the
-         drift (at most `takeup_max_deg`). Added 2026-12-04 after the first hardware
-         try: an az run that began with untaken slack moved the image at 6 px/s
-         instead of ~80. Then the run: the axis alone at +`run_dps` for `run_s`
-         (locates in the first `spin_up_s` are skipped). Each phase runs on past its
-         time, up to 3×, until it has `min_points` fixes. Image velocity minus d,
-         divided by the axis's speed (fitted from the encoders), gives that axis's
-         column of J, the image motion in px per mount degree.
-      3. Results: J (2×2), d, and the axis rates that cancel the drift,
-         r = −J⁻¹·d (mount °/s): sidereal tracking for this target, now, without the
-         site or an alignment. Also, as checks: plate scale (3600/|J_alt| ″/px, using
-         the altitude counts/° calibration, ±3%), roll (image direction of +alt),
-         parity (the sign of det J, which a mirror in the light path flips), the angle between the axes' image directions
-         (≈90° expected), an altitude estimate (|J_az|/|J_alt| = cos alt), and a
-         declination estimate from the drift speed (15.04″/s × cos dec).
-    The result is rejected if a run barely moved the image (`min_axis_px_s`) or the
-    two axes' image directions aren't roughly perpendicular (`axis_angle_range`).
-    Both take-ups and runs are in + (the goto approach direction); calibration is also
-    refused if an axis's last motion was −. The encoder travel each take-up needed is
-    saved as `slack_deg`: an upper bound on the slack from the starting state (not
-    the full backlash, unless the axis last moved the other way). A failed
-    calibration's phases are saved as guide_failed_cal_*.json for diagnosis.
-    Each result is saved to `save_dir` (data/guide/ on the Pi) with the raw fixes; the
-    newest one under `MAX_CAL_AGE_S` is loaded when the hub starts. J's azimuth column
-    depends on altitude and r on the target and time, so recalibrate for a new target.
+    **Sky model** (optional; `make_guide` builds it from data/site.json, git-ignored, and
+    the ephemeris and star catalog in data/sky/). `sky(name, t)` gives a planet's or a
+    catalog star's (az, alt) at wall time t. With it, the guide works in sky terms:
+    tracking rates are the target's az/alt rates (central difference over
+    ±`sky_rate_dt_s`), and the image model is `_model_J`: the measured plate scale
+    (`cameras.narrow.scale_arcsec_px`, 0.457″/px) with the calibration's image
+    *directions* and cos(altitude) for azimuth. Encoder degrees are taken as sky degrees
+    (counts/° from config/hardware_calibration.json); the base's tilt is not modelled.
 
-    **Tracking** (`Guide.track`, POST /api/guide/track). First, each one-direction
-    axis (below) takes up its slack in its tracking direction (`_take_up`, the other
-    axis stopped), so the first corrections aren't swallowed by the gears. Then:
-      - "open": run the axes at r. No camera involved.
-      - "closed": hold the target on the pixel where it was when tracking started.
-        Each locate gives the error e (px); the mount correction is Δm = −J⁻¹·e, and
-        each axis runs at base + clamp(gain·Δm), where base = r + an integral term
-        that follows slow rate changes (the alt/az rates change as the target moves).
-        **One direction per axis** (the user's choice, to keep backlash out). Each
-        axis's mode is fixed when tracking starts: an axis whose calibrated rate is at
-        least `bidir_below_dps` is never driven against it (it may slow or stop, and
-        the integral term is clamped so the base rate can't change sign). An axis with
-        a smaller rate (altitude near the meridian) may correct both ways, with a
-        `deadband_px` deadband. If a one-direction axis sits at 0 for over 10 s, the
-        target's rate on that axis has probably changed sign (e.g. altitude after the
-        meridian); status says so, and a recalibration picks the new direction.
-      - A manual nudge from the page overrides an axis while held (MountJog; releasing
-        the button returns that axis to tracking). Once no button is held and
-        `retarget_after_s` has passed since the last nudge, the next fix becomes the
-        new hold point, so nudging re-centres instead of fighting the loop.
-      - A missing fix, or one more than `jump_px` (plus expected motion) from the last
-        good fix, counts as lost: the axes run at the base rate (open loop). After
-        `lost_stop_s` without the target, tracking stops.
-      - Each closed-loop step is appended to a CSV log in `save_dir`.
+    **Calibration** (`calibrate`, ~15–30 s, target roughly centred). Since 2026-12-04 its
+    job is the image **directions** (roll, parity); with a sky model, its magnitudes
+    and rates aren't used (they came out wrong on the sky: short moves from rest lose
+    or delay motion, report §3.5, §4.1). Steps:
+      1. drift: motors stopped; locates give the image velocity d (the sky's motion);
+      2. per axis: a slack take-up in + (`_take_up`: until the image moves `takeup_px`
+         beyond the drift), then a run at +`run_dps`; image velocity minus d over the
+         axis's encoder speed is that axis's column of J (px per mount degree);
+      3. results: J, d, rates r = −J⁻¹·d, and checks (scale, roll, parity, axis angle,
+         altitude and declination estimates). Rejected if a run barely moved the image
+         or the axes aren't roughly perpendicular. Saved (with failures) in save_dir;
+         the newest under MAX_CAL_AGE_S is loaded at start.
+    The view switches to raw while it runs (locate ~3× faster) and back afterwards.
 
-    **Spiral search** (`Guide.spiral`, POST /api/guide/spiral), for finding a target
-    without a finder: from the current pointing, a square spiral in mount degrees
-    (legs az +, alt +, az −, alt −, lengths step, step, 2·step, 2·step, ...) at
-    `speed_dps`, in the fast view so the person can watch, until a leg would end
-    beyond `max_radius_deg`. The person presses ■ when the target appears and the
-    mount stops there. A spiral that runs out goes back to the start with a goto.
-    Azimuth steps are mount degrees, so on the sky they shrink by cos(altitude).
-    Legs reverse direction, so backlash makes the pattern a little uneven; it's for
-    finding, not measuring.
+    **Tracking** (`track(mode, target)`):
+      - "closed": hold the target on its pixel. Feed-forward from the sky model when
+        there is one (else the calibration's rates); each locate's error e gives the
+        correction Δm = −J⁻¹·e; each axis runs at base + clamp(gain·Δm), base = feed-
+        forward + an integral term (±`max_integral_dps`). **One direction per axis**:
+        an axis whose rate is at least `bidir_below_dps` never reverses and never
+        drops below `min_speed_frac` of its base rate (the engagement policy); slower
+        axes may correct both ways with a `deadband_px` deadband.
+      - "open": the calibration's rates (unreliable on the hardware; kept for tests).
+      - "sky": open loop at the sky model's rates, recomputed each second; it locates
+        only to log the drift. Each axis keeps at least `min_open_dps` in its direction
+        and reverses once, when the sky's rate has clearly changed sign (e.g. altitude
+        at the meridian).
+      - Before closed or open loop, each one-direction axis takes up its slack in its
+        tracking direction, unless it already moves that way.
+      - **Nudges** (`nudge`, POST /api/guide/nudge): while closed loop holds, the page's
+        pad moves the *hold point* instead of the motor, so the loop follows by speeding
+        up or slowing down (no reversal). A motor jog still works (it overrides an axis
+        while held, and the next fix becomes the hold point).
+      - Lost target: the base rates run open loop; after `lost_stop_s`, tracking stops.
+      - Logs: each closed-loop step to guide_track_*.csv, sky open loop to
+        guide_sky_*.csv and openloop_runs.jsonl, and every `rate_log_s` of holding
+        the encoder rates achieved against the sky's (rates_log.jsonl).
 
-    Safety: everything moves through MountJog's scripted rates, so the ±10° travel
-    window (with firmware soft limits), MAX_TRACK_DPS, Stop, gotos and the firmware's
-    checks all apply. Corrections are capped at `max_correction_dps`. There's no Sun
-    check: tracking follows the sky from where the person pointed, so it never brings
-    the tube nearer the Sun than they did (and calibration moves < 0.2°); the spiral
-    search stays within its radius (≤ 6°) of where they pointed.
+    **Lock, re-acquire and find.** While closed loop holds well, a lock records the
+    encoder position (with the encoders' zero id), the target's sky position, the
+    pixel and the brightness per exposure × gain (lock.json). A position record
+    (position.json, each second) keeps the encoder position and the travel since the
+    lock, so a lock survives a hub restart (the Uno reset re-zeroes the encoders where
+    the mount stopped). `reacquire(target=None)`:
+      1. predict (`_predict`) the encoder position that centres the target now: the
+         lock + the sky's motion from the lock's target then to this target now (a
+         one-target offset) + the move from the lock's pixel to the centre;
+      2. goto there, finishing each axis in the target's tracking direction;
+      3. if it isn't in view, spiral in sky coordinates with automatic detection (at
+         least `reacq_flux_frac`, or `find_flux_frac` for another target, of the
+         lock's brightness per exposure × gain); a stale lock (`lock_stale`: over
+         `stale_path_deg` of travel or `stale_age_s`) or another target gets the wider
+         `find_*` search;
+      4. closed loop.
+    Over long slews the one-target offset isn't enough (base tilt, scale, lost motion;
+    on 2026-12-04 Sirius was > 1.5° off). Multi-star alignment is the fix
+    (documentation/alignment_design.md).
 
-    Timing: fix times are mid-exposure on the camera's clock (frame start_ns +
-    exposure/2); encoder samples use the hub's monotonic clock. Only rates are
-    compared across the two, so their offset doesn't matter.
+    **Spiral search** (`spiral`): a square spiral (legs az +, alt +, az −, alt −,
+    lengths step, step, 2·step, 2·step, ...) out to `max_radius_deg`, in the fast view
+    so the person can watch and press ■. With a target and a sky model it is in sky
+    coordinates: the axes also follow the target's sky rates, and legs are measured
+    against the sky (on 2026-12-04, a 10-minute search in mount coordinates let Sirius
+    drift ~2.4° relative to the pattern). Default 0.15°/s. One that runs out goes back
+    to the start. Legs reverse direction, so backlash makes the pattern a little uneven.
 
-    Tested with a simulated sky camera over `SimulatedController`
-    (tests/test_mount_guide.py). Not yet run on a star.
+    Safety: everything moves through MountJog (scripted rates or gotos), so the ±10°
+    travel window with firmware soft limits, the rate caps, Stop and the firmware's
+    checks apply. No Sun check: tracking follows the sky from where the person pointed,
+    calibration moves < 0.2°, searches stay within their radius, and gotos here are
+    small corrections near the target.
+
+    Timing: fix times are mid-exposure on the camera's clock; encoder samples use the
+    hub's monotonic clock; sky positions use wall time. Only rates are compared across
+    clocks, except in the rate log and the lock (wall time; the Pis agree to ~0.1 s).
+
+    Tested with a simulated sky camera (optional gear slack) over `SimulatedController`
+    and a fake sky model (tests/test_mount_guide.py). On the sky: 2026-12-04.
 """
 
 import csv
@@ -98,10 +105,9 @@ import math
 import threading
 import time
 from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
-
-from datetime import datetime, timezone
 
 from .controller import AXES, ControllerError
 
@@ -134,7 +140,8 @@ class GuideParams:
     gain_per_s: float = 0.3          # P: correction rate per degree of error (1/s)
     integral_per_s: float = 0.03     # I: base-rate change per degree of error per s
     max_correction_dps: float = 0.01
-    max_integral_dps: float = 0.005
+    max_integral_dps: float = 0.015   # was 0.005: too small to absorb a bad feed-forward
+                                      # (2026-12-04); still can't reverse a one-way axis
     bidir_below_dps: float = 0.0015  # ≈ 0.36× sidereal: below this an axis may reverse
     deadband_px: float = 4.0         # bidirectional axes ignore errors this small
     jump_px: float = 250.0           # a fix this far from the last good one isn't it
@@ -149,9 +156,15 @@ class GuideParams:
     reacq_flux_frac: float = 0.3      # a fix this bright vs the lock's flux is the target
     sky_rate_dt_s: float = 30.0       # sky rates: central difference over ±this
     find_step_deg: float = 0.2        # finding a different target (larger pointing error)
-    find_speed_dps: float = 0.15
+    find_speed_dps: float = 0.1       # was 0.15 (2026-12-04): slower, steadier search
     find_radius_deg: float = 1.5
     find_flux_frac: float = 0.1       # a different target: at least this x the lock's brightness
+    min_speed_frac: float = 0.1       # closed loop keeps a one-way axis at ≥ this x its base rate
+    stale_path_deg: float = 5.0       # a lock is stale after this much encoder travel ...
+    stale_age_s: float = 1800.0       # ... or this long
+    min_open_dps: float = 0.0000836   # open loop (sky): never slower than ~0.02x sidereal
+    nudge_dps: float = 0.01           # a pad nudge moves the hold point at this rate ...
+    nudge_beat_s: float = 0.2         # ... per heartbeat of this length (the page's)
 
 
 def _fit_line(ts: list[float], vs: list[float]) -> tuple[float, float]:
@@ -240,6 +253,8 @@ class Guide:
         self.lock = self._read_json("lock.json")
         self.prev_position = self._read_json("position.json")   # from before a restart
         self._rate_hist: list = []
+        self._nudge = [0.0, 0.0]          # pending hold-point shift (px), from nudge()
+        self._J_now = None                # image model in use while closed loop holds
         if self.save_dir is not None:
             threading.Thread(target=self._record_position, daemon=True,
                              name="guide-position").start()
@@ -249,14 +264,13 @@ class Guide:
     def calibrate(self) -> dict:
         """Start a calibration in the background; poll `status()`.
 
+        Each axis's slack is taken up before its run (`_take_up`), so the mount's last
+        direction doesn't matter. (Until 2026-12-06 a − last move was refused; the
+        take-up made that check redundant.)
+
         Raises:
-            GuideError: busy, or an axis's last motion was − (finish centring with a
-                + move: → and ▲ on the page).
+            GuideError: busy.
         """
-        wrong = [a for a in AXES if self.mount.last_dir.get(a, 0) < 0]
-        if wrong:
-            raise GuideError("finish centring with a + move on " + " and ".join(wrong)
-                             + " (▶ for az, ▲ for alt), so the gear slack is taken up in +")
         self._start("calibrating", self._calibrate)
         return self.status()
 
@@ -309,6 +323,29 @@ class Guide:
         self._start("reacquiring", lambda: self._reacquire(target))
         return self.status()
 
+    def nudge(self, axis: str, direction: int) -> dict:
+        """Move closed loop's hold point as if the mount moved `direction` (±1) on
+        `axis` by nudge_dps × nudge_beat_s (one page heartbeat), so the target drifts
+        across the image and the loop follows it by speeding up or slowing down,
+        never by reversing an axis (the engagement policy).
+
+        Raises:
+            ValueError: bad axis or direction.
+            GuideError: closed loop isn't holding a target (the page then drives the
+                motor as usual).
+        """
+        if axis not in AXES or direction not in (1, -1):
+            raise ValueError("axis must be 'az' or 'alt', direction +1 or -1")
+        J = self._J_now
+        if (self.state.get("state") != "tracking" or self.state.get("phase") != "holding"
+                or J is None):
+            raise GuideError("closed loop isn't holding a target")
+        i = AXES.index(axis)
+        step = direction * self.p.nudge_dps * self.p.nudge_beat_s
+        self._nudge[0] += J[0][i] * step          # the image moves by J·Δm for a mount move Δm
+        self._nudge[1] += J[1][i] * step
+        return self.status()
+
     def _check_target(self, name: str) -> None:
         try:
             self.sky(name, time.time())
@@ -336,18 +373,26 @@ class Guide:
         lock = None
         if self.lock:
             lock = {"target": self.lock.get("target"), "age_s": round(time.time() - self.lock["t"]),
-                    "same_zero": self.lock.get("frame") == self.mount.frame_id}
+                    "same_zero": self.lock.get("frame") == self.mount.frame_id,
+                    "path_deg": round(getattr(self, "path_since_lock", 0.0), 2),
+                    "stale": self.lock_stale()}
         return {**self.state, "calibration": cal, "tracking": dict(self.track_info),
                 "target": self.target, "sky": self.sky is not None, "lock": lock}
 
     # -- worker plumbing ------------------------------------------------------------
 
-    def spiral(self, step_deg: float = 1.0, speed_dps: float = 0.3,
-               max_radius_deg: float = 4.0) -> dict:
+    def spiral(self, step_deg: float = 1.0, speed_dps: float = 0.15,
+               max_radius_deg: float = 4.0, target: str | None = None) -> dict:
         """Start a spiral search around the current pointing (see "Spiral search").
 
+        With `target` (a planet or catalog star) and a sky model, the spiral is laid
+        out in sky coordinates: the mount also follows the target's sky rates, so the
+        pattern stays fixed on the sky while the target drifts. Without, it's in
+        mount coordinates.
+
         Raises:
-            ValueError: a value outside SPIRAL_LIMITS, or max radius below one step.
+            ValueError: a value outside SPIRAL_LIMITS, max radius below one step, or an
+                unknown target.
             GuideError: busy.
         """
         vals = {"step_deg": float(step_deg), "speed_dps": float(speed_dps),
@@ -357,6 +402,9 @@ class Guide:
                 raise ValueError(f"{k} must be {lo:g}–{hi:g}")
         if vals["max_radius_deg"] < vals["step_deg"]:
             raise ValueError("max radius must be at least one step")
+        if target and self.sky is not None:
+            self._check_target(target)
+            vals["sky_target"] = target
         self._start("searching", lambda: self._spiral(**vals), raw_view=False)
         return self.status()
 
@@ -603,16 +651,24 @@ class Guide:
     # -- spiral search ------------------------------------------------------------------
 
     def _spiral(self, step_deg: float, speed_dps: float, max_radius_deg: float,
-                detect: Callable | None = None, return_to_start: bool = True):
+                detect: Callable | None = None, return_to_start: bool = True,
+                sky_target: str | None = None):
         """Square spiral out from the start (see "Spiral search").
 
         With `detect(fix) -> bool`, locates continuously and stops on the first fix it
         accepts, returning that fix (None if the spiral ran out). Without it, the person
         stops it with ■. A spiral that runs out goes back to the start if
         `return_to_start`.
+
+        With `sky_target` (and a sky model) the spiral is in sky coordinates: both axes
+        also run at the target's sky rates (refreshed each loop), and each leg's length
+        is measured as encoder travel minus the sky's motion since the leg began. (On
+        2026-12-04 a 10-minute search in mount coordinates let Sirius drift ~2.4°
+        relative to the pattern.)
         """
         m = self.mount
-        m.track_start("spiral search", max_dps=speed_dps)
+        sky_on = bool(sky_target) and self.sky is not None
+        m.track_start("spiral search", max_dps=speed_dps + (0.02 if sky_on else 0.0))
         start = dict(m.pos.degrees)
         off = {a: 0.0 for a in AXES}
         dirs = (("az", 1), ("alt", 1), ("az", -1), ("alt", -1))
@@ -625,9 +681,21 @@ class Guide:
             i += 1
             self._phase(f"leg {i}: {axis} {'+' if sign > 0 else '−'}{length:g}°, "
                         f"now {off['az']:+.2f}°/{off['alt']:+.2f}° from the start")
-            target = m.pos.degrees[axis] + sign * length
-            m.track_rates({axis: sign * speed_dps, ("alt" if axis == "az" else "az"): 0.0})
-            while (target - m.pos.degrees[axis]) * sign > speed_dps * 0.15:
+            other = "alt" if axis == "az" else "az"
+            e0, t0, sky_moved = m.pos.degrees[axis], time.monotonic(), 0.0
+
+            def progress() -> float:             # leg progress in the leg's direction
+                return (m.pos.degrees[axis] - e0 - sky_moved) * sign
+
+            base = self._sky_rates(sky_target, time.time()) if sky_on else {a: 0.0 for a in AXES}
+            m.track_rates({axis: sign * speed_dps + base[axis], other: base[other]})
+            while progress() < length - speed_dps * 0.15:
+                if sky_on:                        # follow the sky; legs measured against it
+                    now = time.monotonic()
+                    sky_moved += base[axis] * (now - t0)
+                    t0 = now
+                    base = self._sky_rates(sky_target, time.time())
+                    m.track_rates({axis: sign * speed_dps + base[axis], other: base[other]})
                 if self._stop.is_set():
                     return None
                 if not m.track_active():          # ■: stay here
@@ -642,7 +710,7 @@ class Guide:
                         return fx
                 else:
                     time.sleep(0.05)
-            m.track_rates({axis: 0.0})
+            m.track_rates({axis: base[axis], other: base[other]})
             off[axis] += sign * length
         m.track_end("spiral finished")
         if return_to_start:
@@ -696,15 +764,39 @@ class Guide:
         """Write the encoder position and zero id each second (position.json), so a lock
         survives a hub restart (the Uno reset re-zeroes the encoders at the mount's
         resting place; module notes "Lock and re-acquire")."""
+        last = None
+        pp = self.prev_position or {}
+        # Encoder travel since the lock, carried across a restart from the last record.
+        self.path_since_lock = (pp.get("path_since_lock", 0.0)
+                                if self.lock and pp.get("lock_t") == self.lock.get("t") else 0.0)
+        lock_t = self.lock.get("t") if self.lock else None
         while True:
             pos = self.mount.pos
             if pos is not None and self.mount.frame_id:
+                cur = (self.mount.frame_id, dict(pos.degrees))
+                lt = self.lock.get("t") if self.lock else None
+                if lt != lock_t:                          # a new lock: start counting again
+                    lock_t, self.path_since_lock = lt, 0.0
+                elif last is not None and last[0] == cur[0]:
+                    self.path_since_lock += sum(abs(cur[1][a] - last[1][a]) for a in AXES)
+                last = cur
                 try:
-                    self._write_json("position.json", {"t": time.time(), "frame": self.mount.frame_id,
-                                                       "deg": dict(pos.degrees)})
+                    self._write_json("position.json", {"t": time.time(), "frame": cur[0],
+                                                       "deg": cur[1], "lock_t": lock_t,
+                                                       "path_since_lock": self.path_since_lock})
                 except OSError as e:
                     log.error("guide: position record failed: %s", e)
             time.sleep(1.0)
+
+    def lock_stale(self) -> bool:
+        """True if the lock is old (stale_age_s) or the mount has travelled far since it
+        (stale_path_deg of encoder travel). Re-acquire then searches wider: lost or
+        lagging motion during long moves makes encoder dead reckoning less trustworthy
+        (first-night report §3.8, §4.1)."""
+        if not self.lock:
+            return True
+        return (time.time() - self.lock["t"] > self.p.stale_age_s
+                or getattr(self, "path_since_lock", 0.0) > self.p.stale_path_deg)
 
     def _lock_in_frame(self) -> dict:
         """The lock's encoder position in the current encoder zero.
@@ -806,12 +898,19 @@ class Guide:
         p, lk = self.p, self.lock
         tgt = target or lk["target"]
         other = tgt.lower() != str(lk["target"]).lower()
+        stale = self.lock_stale()
         pred = self._predict(tgt, time.time() + 8.0)    # a typical goto's duration
         self.target = tgt
-        self.track_info = {"predicted_deg": pred, "lock_age_s": round(time.time() - lk["t"])}
+        self.track_info = {"predicted_deg": pred, "lock_age_s": round(time.time() - lk["t"]),
+                           "lock_stale": stale}
         self._phase(f"goto {tgt}'s predicted position (lock: {lk['target']}, "
                     f"{time.time() - lk['t']:.0f} s old)")
-        self.mount.goto(pred["az"], pred["alt"])
+        # Finish the goto moving each axis the way the target will be tracked, so
+        # tracking starts with the gears engaged (engagement policy).
+        rates = self._sky_rates(tgt, time.time() + 8.0)
+        approach = {a: (1 if rates[a] >= 0 else -1) for a in AXES}
+        self.track_info = {**self.track_info, "approach": approach}
+        self.mount.goto(pred["az"], pred["alt"], approach=approach)
         while self.mount.goto_state.get("state") == "running":
             if self._stop.is_set():
                 return
@@ -824,9 +923,11 @@ class Guide:
         frac = p.find_flux_frac if other else None
         detect = lambda f: self._is_target(f, frac)            # noqa: E731
         if not detect(fx):
-            step, speed, radius = ((p.find_step_deg, p.find_speed_dps, p.find_radius_deg) if other
+            wide = other or stale
+            step, speed, radius = ((p.find_step_deg, p.find_speed_dps, p.find_radius_deg) if wide
                                    else (p.reacq_step_deg, p.reacq_speed_dps, p.reacq_radius_deg))
-            fx = self._spiral(step, speed, radius, detect=detect, return_to_start=False)
+            fx = self._spiral(step, speed, radius, detect=detect, return_to_start=False,
+                              sky_target=tgt)
             found_by = "spiral"
             if fx is None:
                 raise GuideError("not found within the search radius")
@@ -835,7 +936,8 @@ class Guide:
         log.info("guide: re-acquired %s by %s at (%.0f, %.0f)", self.target, found_by, fx["x"], fx["y"])
         with open(self.save_dir / "reacquire_log.jsonl", "a") if self.save_dir else open("/dev/null", "w") as f:
             f.write(json.dumps({"t": time.time(), "target": self.target, "lock_age_s": time.time() - lk["t"],
-                                "predicted_deg": pred, "found_by": found_by, "found_at": [fx["x"], fx["y"]],
+                                "predicted_deg": pred, "approach": approach, "found_by": found_by,
+                                "found_at": [fx["x"], fx["y"]],
                                 "deg_found": dict(self.mount.pos.degrees)}) + "\n")
         self.state = {**self.state, "state": "tracking"}
         self._track("closed")
@@ -856,6 +958,10 @@ class Guide:
                 self._take_up(a, d, drift)
                 self.mount.track_rates({a: 0.0})
         self._phase("open loop (sky)")
+        # Engagement: never stop an axis. Each axis keeps its direction at no less than
+        # min_open_dps; it reverses only once the sky's rate has clearly changed sign.
+        dirn = {a: (1 if r[a] >= 0 else -1) for a in AXES}
+        reversals: list[str] = []
         first, fixes = None, []
         logf = open(self.save_dir / time.strftime("guide_sky_%Y%m%d_%H%M%S.csv"), "w") if self.save_dir else None
         if logf:
@@ -866,6 +972,12 @@ class Guide:
                 if not self.mount.track_active():
                     raise GuideError("tracking ended: " + self.mount.track_state.get("message", ""))
                 r = self._sky_rates(target, time.time())
+                for a in AXES:
+                    if r[a] * dirn[a] < 0 and abs(r[a]) >= p.min_open_dps:
+                        dirn[a] = -dirn[a]              # the rate changed sign: one reversal
+                        reversals.append(f"{a} reversed at {time.strftime('%H:%M:%S')}")
+                        log.info("guide: open loop %s", reversals[-1])
+                    r[a] = dirn[a] * max(abs(r[a]) if r[a] * dirn[a] > 0 else 0.0, p.min_open_dps)
                 self.mount.track_rates(r)
                 fx = self._fix()
                 pos = self.mount.pos
@@ -874,7 +986,7 @@ class Guide:
                     fixes.append((time.time(), fx["x"], fx["y"]))
                     fixes = [f for f in fixes if f[0] > time.time() - 120]
                     info = {"mode": "sky", "rates_dps": {a: float(v) for a, v in r.items()},
-                            "target_name": target,
+                            "target_name": target, "reversals": reversals,
                             "offset_px": [round(fx["x"] - first["x"], 1), round(fx["y"] - first["y"], 1)],
                             "elapsed_s": round(time.time() - t_start)}
                     if len(fixes) >= 5 and fixes[-1][0] - fixes[0][0] > 5:
@@ -928,6 +1040,7 @@ class Guide:
             return
 
         Ji = _inv2(Jt)
+        self._J_now, self._nudge = Jt, [0.0, 0.0]
         deg_per_px = (self.scale if Jm else cal["scale_arcsec_px"]) / 3600
         scale_as = self.scale if Jm else cal["scale_arcsec_px"]
         t_sky = time.time()
@@ -953,7 +1066,8 @@ class Guide:
                     t_sky = time.time()
                     r = self._sky_rates(self.target, t_sky)
                     if Jm:
-                        Ji = _inv2(self._model_J(self.sky(self.target, t_sky)[1]))
+                        self._J_now = self._model_J(self.sky(self.target, t_sky)[1])
+                        Ji = _inv2(self._J_now)
                 base = {a: r[a] + integ[a] for a in AXES}
                 if self.mount.manual_active() or self.mount.manual_since() < p.retarget_after_s:
                     retarget = True                  # a nudge: re-centre on release
@@ -977,6 +1091,11 @@ class Guide:
                 lost_since = None
                 if retarget or target is None:
                     target, retarget, errs = (fx["x"], fx["y"]), False, []
+                    self._nudge = [0.0, 0.0]
+                if self._nudge != [0.0, 0.0]:            # pad nudges move the hold point
+                    nx, ny = self._nudge
+                    self._nudge = [0.0, 0.0]
+                    target = (target[0] + nx, target[1] + ny)
                 last_good = fx
                 ex, ey = fx["x"] - target[0], fx["y"] - target[1]
                 # Mount correction that moves the image by −e: Δm = −J⁻¹·e (degrees).
@@ -998,16 +1117,18 @@ class Guide:
                                 hi = min(hi, -r[a])
                         integ[a] = max(lo, min(hi, integ[a] + p.integral_per_s * dm[a] * dt))
                     v = r[a] + integ[a] + corr
-                    if not bidir[a] and v * r[a] < 0:    # one direction per axis: no reversal
-                        v = 0.0
-                    rates[a] = v
-                    if not bidir[a] and v == 0.0:
+                    floor = p.min_speed_frac * abs(r[a])
+                    if not bidir[a] and v * math.copysign(1, r[a]) < floor:
+                        # One direction per axis, and never stopped: keep at least
+                        # min_speed_frac of the base rate (engagement policy).
+                        v = math.copysign(floor, r[a])
                         held_zero[a] = held_zero[a] or now
                     else:
                         held_zero[a] = 0.0
-                notes = [f"{a} is held at 0 by the one-direction rule: the target's {a} rate "
-                         "may have changed sign; recalibrate" for a in AXES
-                         if held_zero[a] and now - held_zero[a] > 10]
+                    rates[a] = v
+                notes = [f"{a} is held at its minimum speed by the one-direction rule: the "
+                         f"target's {a} rate may have changed sign; recalibrate or restart "
+                         "tracking" for a in AXES if held_zero[a] and now - held_zero[a] > 10]
                 self.mount.track_rates(rates)
                 err = math.hypot(ex, ey)
                 errs = (errs + [err])[-20:]
@@ -1033,6 +1154,7 @@ class Guide:
                                      f"{r['az']:.7f}", f"{r['alt']:.7f}"])
                     logf.flush()
         finally:
+            self._J_now = None
             if logf:
                 logf.close()
 

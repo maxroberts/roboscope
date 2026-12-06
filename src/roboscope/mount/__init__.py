@@ -25,11 +25,13 @@ Details:
       - `goto`: `run_goto`, the backlash-consistent goto behind it. It slews to a
         pre-point, then always finishes each axis moving in + (the approach
         direction), with slow nudges to a 0.01° tolerance.
-      - `guide`: `Guide`, camera-based calibration and tracking in the hub (the page's
-        Tracking panel, /api/guide*). Calibration measures the target's drift and each
-        axis's image motion (giving plate scale, roll and the rates that cancel the
-        drift); tracking runs those rates, open loop or closed on the camera's
-        centroid, driving each axis in one direction only. Needs no site or alignment.
+      - `guide`: `Guide`, the hub's camera and sky-model targeting (the page's
+        Tracking panel, /api/guide*): calibration (now mainly the camera's image
+        directions); closed-loop tracking with sky-model feed-forward, one direction
+        per axis and never stopped; open loop on the sky model's rates; spiral search
+        in sky coordinates; and re-acquire/find a target from a lock (goto, search,
+        lock on). The sky model needs data/site.json (git-ignored); without it the
+        guide falls back to the calibration's rates.
 
     Typical use (main path, our controller):
         with MotorController.open("/dev/cu.usbmodem113301") as mc:

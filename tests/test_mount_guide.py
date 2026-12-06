@@ -18,9 +18,10 @@ Details:
         of both axes ends them; the travel window ends them.
       - With gear slack, calibration takes it up first and still recovers J, and
         tracking (which takes up slack in its own directions) holds the target.
-      - Calibration recovers J, the drift and the tracking rates; it's refused after a
-        − move, fails clearly when the target is missing, and is rejected when the
-        located object doesn't move with the mount.
+      - Calibration recovers J, the drift and the tracking rates; it's accepted after a
+        − move (the take-up handles slack), fails clearly when the target is missing,
+        and is rejected when the located object doesn't move with the mount.
+      - Closed loop absorbs a 3× rate error (the integral limit).
       - Closed-loop tracking holds the target (also after the drift changes), never
         reverses a one-direction axis, adopts a new hold point after a nudge, and stops
         after losing the target; open loop runs at the calibrated rates.
@@ -29,6 +30,13 @@ Details:
         the rate log and the position record; re-acquire after slewing away finds the
         target and tracks it; a lock translates across an encoder re-zero; the
         prediction for another target (one-target alignment) and the centring shift.
+      - Engagement policy: nudges move the hold point and the loop follows without
+        reversing; closed loop keeps a one-way axis at ≥ min_speed_frac of its base
+        rate; open loop on the sky model never stops an axis and reverses once when the
+        rate changes sign.
+      - Spiral search in sky coordinates: legs carry the target's sky rates; a lock
+        is stale after stale_path_deg of travel or stale_age_s; the travel since the
+        lock is recorded (position.json) for use across restarts.
       - Spiral search: ■ stops it where it is; one that runs out goes back to the
         start; bad values are refused.
       - Calibrations are saved and reloaded; the view goes raw while running and back
@@ -217,12 +225,30 @@ def test_calibration_recovers_geometry(rig):
     assert jog.last_dir == {"az": 1, "alt": 1}
 
 
-def test_calibration_refused_after_minus_move(rig):
-    g, jog, _, _ = rig
-    jog.jog("alt", -1, 0.1)
-    jog.stop()
-    with pytest.raises(GuideError, match="alt"):
-        g.calibrate()
+def test_calibration_accepted_after_minus_move():
+    # The take-up handles slack, so the last direction no longer matters (2026-12-06).
+    g, jog, _, _ = make_rig(slack_deg={"az": 0.05, "alt": 0.02})
+    try:
+        jog.jog("alt", -1, 0.1); time.sleep(0.3); jog.stop()
+        cal = calibrate(g)
+        assert cal["scale_arcsec_px"] == pytest.approx(SCALE, rel=0.06)
+    finally:
+        g.stop(); jog.close()
+
+
+def test_closed_loop_absorbs_large_rate_error(rig):
+    # The sky runs at 3x the calibrated drift: the integral term has to supply ~2x the
+    # base rate on top, which the old 0.005 deg/s limit could not (2026-12-04, cal. 3).
+    g, jog, sim, sky = rig
+    calibrate(g)
+    sky.set_drift([d * 3 for d in DRIFT])
+    g.track("closed")
+    time.sleep(12.0)
+    st = g.status()
+    assert st["phase"] == "holding", st
+    x, y, _ = sky.pixel()
+    t = st["tracking"]["target"]
+    assert math.hypot(x - t[0], y - t[1]) < 20
 
 
 def test_calibration_fails_without_target(rig):
@@ -575,3 +601,117 @@ def test_predict_other_target_and_centre_offset():
     moved = [Jm[0][0] * (p["az"] - 11.0) + Jm[0][1] * (p["alt"] - 4.5),
              Jm[1][0] * (p["az"] - 11.0) + Jm[1][1] * (p["alt"] - 4.5)]
     assert moved == pytest.approx([-100.0, 0.0], abs=1e-6)
+
+
+
+# ---- engagement policy ----
+
+@pytest.mark.parametrize("direction,wait_s", [(1, 6.0), (-1, 10.0)])
+def test_nudge_moves_hold_point_without_reversing(rig, direction, wait_s):
+    # Forward (+az, the tracking direction) the loop speeds up; backward it can only slow
+    # az to its floor and let the sky carry the image, so it takes longer: the price of
+    # never reversing.
+    g, jog, sim, sky = rig
+    calibrate(g)
+    g.track("closed")
+    deadline = time.monotonic() + 10
+    while g.status()["phase"] != "holding" and time.monotonic() < deadline:
+        time.sleep(0.05)
+    t0 = g.status()["tracking"]["target"]
+    n_sent = len(sim.sent)
+    for _ in range(10):                                  # 10 heartbeats: 0.02° of az
+        g.nudge("az", direction)
+        time.sleep(0.2)
+    time.sleep(wait_s)
+    t1 = g.status()["tracking"]["target"]
+    J = g._J_now
+    want = [t0[0] + J[0][0] * 0.02 * direction, t0[1] + J[1][0] * 0.02 * direction]
+    assert t1 == pytest.approx(want, abs=2.0)            # the hold point moved as asked
+    x, y, _ = sky.pixel()
+    assert math.hypot(x - t1[0], y - t1[1]) < 20         # and the loop followed it
+    assert min(_commanded(sim, "az", n_sent)) > 0         # never reversed or stopped
+    g.stop()
+    with pytest.raises(GuideError):                       # not holding: the page jogs instead
+        g.nudge("az", 1)
+
+
+def test_closed_loop_never_stops_a_one_way_axis(rig):
+    g, jog, sim, sky = rig
+    calibrate(g)
+    n_sent = len(sim.sent)
+    g.track("closed")
+    time.sleep(2.0)
+    sky.set_drift([d * 0.2 for d in DRIFT])              # the sky slows: the loop must slow down
+    time.sleep(4.0)
+    for a in AXES:
+        cmd = [v / CPD[a] for v in _commanded(sim, a, n_sent)]
+        floor = g.p.min_speed_frac * abs(g.cal["rates_dps"][a])
+        assert min(cmd) >= floor * 0.99, (a, min(cmd), floor)
+
+
+def test_sky_open_loop_never_stops_and_reverses_once(tmp_path):
+    p = GuideParams(**{**FAST.__dict__, "sky_rate_dt_s": 0.5, "open_loop_poll_s": 0.6})
+    g, jog, sim, sky = make_sky_rig(tmp_path, p)
+    try:
+        t0 = time.time() + 2.0                            # altitude rate changes sign at t0
+        g.sky = lambda name, t: (100.0 + 0.003 * (t - t0), 40.0 + 0.0005 * (t - t0) ** 2)
+        n_sent = len(sim.sent)
+        g.track("sky")
+        time.sleep(5.0)
+        alt = _commanded(sim, "alt", n_sent)
+        assert alt and all(v != 0 for v in alt)            # never stopped
+        signs = [v > 0 for v in alt]
+        assert sum(1 for a, b in zip(signs, signs[1:]) if a != b) == 1     # one reversal
+        assert len(g.status()["tracking"].get("reversals", [])) == 1
+    finally:
+        g.stop(); jog.close()
+
+
+# ---- spiral in sky coordinates, stale locks ----
+
+def test_spiral_in_sky_coordinates_follows_the_sky(tmp_path):
+    g, jog, sim, sky = make_sky_rig(tmp_path)
+    try:
+        n_sent = len(sim.sent)
+        g.spiral(step_deg=0.05, speed_dps=0.1, max_radius_deg=0.1, target="saturn")
+        st = wait_state(g, ("stopped", "failed"), timeout_s=30)
+        assert st["state"] == "stopped", st
+        # During the first leg (az +), alt runs at the sky's rate, not 0.
+        first_az = next(i for i, l in enumerate(sim.sent[n_sent:]) if l.startswith("SPEED az"))
+        alt_after = [l for l in sim.sent[n_sent + first_az:] if l.startswith("SPEED alt")]
+        assert alt_after and float(alt_after[0].split()[2]) == pytest.approx(R_TRUE["alt"] * CPD["alt"], rel=0.05)
+    finally:
+        g.stop(); jog.close()
+
+
+def test_lock_staleness():
+    g = Guide.__new__(Guide)
+    g.p = FAST
+    g.lock = {"t": time.time()}
+    g.path_since_lock = 1.0
+    assert not g.lock_stale()
+    g.path_since_lock = 6.0                               # far travel since the lock
+    assert g.lock_stale()
+    g.path_since_lock, g.lock = 0.0, {"t": time.time() - 3600}   # old
+    assert g.lock_stale()
+    g.lock = None
+    assert g.lock_stale()
+
+
+def test_path_since_lock_is_recorded(tmp_path):
+    g, jog, sim, sky = make_sky_rig(tmp_path)
+    try:
+        calibrate(g)
+        g.track("closed")
+        time.sleep(4.0)
+        g.stop()
+        assert g.lock is not None
+        p0 = g.path_since_lock
+        for _ in range(5):                                # 0.1° of az by hand
+            jog.jog("az", 1, 0.1); time.sleep(0.2)
+        jog.stop(); time.sleep(1.5)
+        assert g.path_since_lock - p0 == pytest.approx(0.1, abs=0.03)
+        rec = json.loads((tmp_path / "position.json").read_text())
+        assert rec["lock_t"] == g.lock["t"] and rec["path_since_lock"] == pytest.approx(g.path_since_lock, abs=0.02)
+    finally:
+        g.stop(); jog.close()

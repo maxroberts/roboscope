@@ -21,9 +21,10 @@
       axis 0.6 s after its last heartbeat, so a dropped network or a closed tab stops
       it too; leaving the tab (blur, visibilitychange, pagehide) stops both axes.
       Touch: touch-action none, no text selection or long-press menu on the pad.
-    - Tracking (with a mount): the full page's Tracking panel (RS.guidePanel), as a
-      row of buttons, the spiral search's step/speed/radius and button, and a status
-      list.
+    - Tracking (with a mount): the full page's Tracking panel (RS.guidePanel): a row of
+      buttons (Calibrate, Track, Open loop, Open (sky), Re-acquire, target box + Find,
+      Stop), the spiral search's step/speed/radius and button, and a status list. While
+      closed loop holds, the pad moves the hold point instead of the motor.
     - Messages (only while there are any): the same lines as the full page's box
       (refused command, calibration hint, mount error and last events, rejected
       setting, camera error, browser error) with Clear (POST /api/mount/clear_events).
@@ -153,7 +154,7 @@
   </div>
   <div class="row spiral">
     <label>step <input data-spiral="step" type="number" inputmode="decimal" value="1" step="any">°</label>
-    <label>speed <input data-spiral="speed" type="number" inputmode="decimal" value="0.3" step="any">°/s</label>
+    <label>speed <input data-spiral="speed" type="number" inputmode="decimal" value="0.15" step="any">°/s</label>
     <label>out to <input data-spiral="radius" type="number" inputmode="decimal" value="4" step="any">°</label>
     <button data-guide="spiral" type="button">Spiral search</button>
   </div>

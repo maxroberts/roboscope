@@ -122,10 +122,17 @@ Details:
                                  lock and the sky model (goto, spiral, closed loop); 409
                                  if impossible (e.g. outside the goto window), 400 for
                                  an unknown target
-      POST /api/guide/spiral     {"step_deg", "speed_dps", "max_radius_deg"} (defaults
-                                 1, 0.3, 4): spiral search from here; ■ stops it
+      POST /api/guide/spiral     {"step_deg", "speed_dps", "max_radius_deg", "target"}
+                                 (defaults 1, 0.15, 4, none): spiral search from here,
+                                 in sky coordinates when a target is named; ■ stops it
+      POST /api/guide/nudge      {"axis", "direction": ±1}: while closed loop holds,
+                                 move its hold point one pad heartbeat's worth (the page's
+                                 pad uses this instead of /api/mount/jog then); 409 if
+                                 not holding
       POST /api/guide/stop       stop calibration, tracking or a spiral search
-      POST /api/mount/goto       {"az": deg, "alt": deg} (mount degrees): start a goto
+      POST /api/mount/goto       {"az": deg, "alt": deg, "approach": optional {"az": ±1,
+                                 "alt": ±1}, the final move's direction per axis,
+                                 default + on both} (mount degrees): start a goto
                                  in the background → mount status; poll GET
                                  /api/mount's "goto" for the outcome. 400 if outside
                                  the travel window. A jog, stop or calibrate cancels it.
@@ -158,6 +165,10 @@ Details:
                                  feed for a downstream RemoteSource; with passive=1 the
                                  request doesn't count as activity for idle mode.
     Every response carries X-Now-Ns, the source's clock (the one Frame.start_ns uses).
+    Camera settings persist across restarts on the Pis (`--settings-file`, default
+    ~/.local/state/roboscope/camera_settings.json): loaded at start, saved on every
+    change. Before 2026-12-06 a hub restart reset them to 10 ms × gain 1, which broke a
+    re-acquire on the first night.
     /api/locate returns {"found": bool, "x", "y" (full-sensor px), and the StarFix
     fields, "frame": {seq, exposure_us, gain, start_ns, wall_time, scale, sensor_w,
     sensor_h}}. Coordinates are full-sensor pixel centres (x right,
@@ -289,9 +300,33 @@ def render_preview(frame: Frame, s: CameraSettings) -> np.ndarray:
 class CameraServer:
     """Capture loop + HTTP server around one frame source (see module notes)."""
 
+    def _load_settings(self) -> "CameraSettings | None":
+        """The saved settings from `settings_file`, or None (missing, unreadable, invalid)."""
+        if self.settings_file is None or not self.settings_file.exists():
+            return None
+        try:
+            s = CameraSettings().updated(json.loads(self.settings_file.read_text()))
+            log.info("camera settings loaded from %s", self.settings_file)
+            return s
+        except Exception as e:                       # bad file: defaults, but say so
+            log.warning("ignoring saved camera settings %s: %s", self.settings_file, e)
+            return None
+
+    def _save_settings(self) -> None:
+        """Write the current settings to `settings_file` (atomic replace; best effort)."""
+        if self.settings_file is None:
+            return
+        try:
+            self.settings_file.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.settings_file.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self.settings.to_dict()))
+            tmp.replace(self.settings_file)
+        except OSError as e:
+            log.warning("could not save camera settings to %s: %s", self.settings_file, e)
+
     def __init__(self, source, host: str = "127.0.0.1", port: int = PORT,
                  settings: CameraSettings | None = None, quality: int = 70, mount=None,
-                 imu=None, network=None):
+                 imu=None, network=None, settings_file: str | Path | None = None):
         self.source = source
         # Optional Wi-Fi status and switching (network.WifiNetwork on the hub,
         # FakeNetwork in the synthetic preview): serves /api/network*. None by default.
@@ -309,7 +344,11 @@ class CameraServer:
         self._client_msgs: dict[str, tuple[float, int]] = {}    # client_log rate limit
         self.quality = quality                # preview JPEG quality, 0–100
         self.info = source.info()
-        self.settings = settings or CameraSettings()
+        # Settings survive restarts when `settings_file` is given (main(): the Pis): the
+        # last applied settings are loaded here and saved on every change. A missing or
+        # unreadable file falls back to the defaults (logged).
+        self.settings_file = Path(settings_file) if settings_file else None
+        self.settings = settings or self._load_settings() or CameraSettings()
         self._pending: CameraSettings | None = self.settings
         self.latest: Frame | None = None
         self.cond = threading.Condition()
@@ -413,6 +452,7 @@ class CameraServer:
             new = new.updated({"preview_fps": min(new.preview_fps, cap)})
         self.settings = new
         self._pending = new
+        self._save_settings()
         return new
 
     def _matches_settings(self, f: Frame) -> bool:
@@ -849,7 +889,8 @@ def _make_handler(srv: CameraServer):
                 elif path == "/api/mount/clear_events" and m is not None:
                     self._json(m.clear_events())
                 elif path == "/api/mount/goto" and m is not None:
-                    self._json(m.goto(float(body["az"]), float(body["alt"])))
+                    self._json(m.goto(float(body["az"]), float(body["alt"]),
+                                      body.get("approach")))
                 elif path == "/api/guide/calibrate" and srv.guide is not None:
                     self._json(srv.guide.calibrate())
                 elif path == "/api/guide/track" and srv.guide is not None:
@@ -859,8 +900,11 @@ def _make_handler(srv: CameraServer):
                     self._json(srv.guide.reacquire(body.get("target")))
                 elif path == "/api/guide/spiral" and srv.guide is not None:
                     self._json(srv.guide.spiral(float(body.get("step_deg", 1.0)),
-                                                float(body.get("speed_dps", 0.3)),
-                                                float(body.get("max_radius_deg", 4.0))))
+                                                float(body.get("speed_dps", 0.15)),
+                                                float(body.get("max_radius_deg", 4.0)),
+                                                body.get("target") or None))
+                elif path == "/api/guide/nudge" and srv.guide is not None:
+                    self._json(srv.guide.nudge(str(body.get("axis")), int(body.get("direction", 0))))
                 elif path == "/api/guide/stop" and srv.guide is not None:
                     self._json(srv.guide.stop())
                 elif path == "/api/os_upgrade":
@@ -1023,8 +1067,16 @@ def main(argv=None) -> None:
     p.add_argument("--network", choices=("off", "auto", "sim"), default="off",
                    help="Wi-Fi status and switching on the page: 'auto' on the 3B+ "
                         "(nmcli + the roboscope-wifi helper), 'sim' fakes it, 'off'")
+    p.add_argument("--settings-file", default=None,
+                   help="where camera settings are kept across restarts (default: "
+                        "~/.local/state/roboscope/camera_settings.json for --source pi "
+                        "and remote; none for synthetic; 'none' to disable)")
     p.add_argument("-v", "--verbose", action="store_true")
     a = p.parse_args(argv)
+    if a.settings_file is None and a.source in ("pi", "remote"):
+        a.settings_file = str(Path.home() / ".local/state/roboscope/camera_settings.json")
+    if a.settings_file == "none":
+        a.settings_file = None
     logging.basicConfig(level=logging.DEBUG if a.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s")
     from .sources import NoCameraSource, PicameraSource, RemoteSource, SyntheticSource
@@ -1049,7 +1101,8 @@ def main(argv=None) -> None:
     network = {"auto": WifiNetwork, "sim": FakeNetwork}.get(a.network)
     srv = CameraServer(source, a.host, a.port, quality=a.quality, mount=mount,
                        imu=make_imu(a.source, a.remote_url) if a.imu == "auto" else None,
-                       network=network() if network else None)
+                       network=network() if network else None,
+                       settings_file=a.settings_file)
     if mount is not None:
         from roboscope.mount.guide import make_guide
         srv.guide = make_guide(mount, srv.locate,

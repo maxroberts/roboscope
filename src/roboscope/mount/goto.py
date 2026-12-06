@@ -6,11 +6,12 @@ Details:
     works in *mount degrees* (encoder degrees from the controller's zero, the frame of
     `align.MountAngles`), not sky coordinates.
 
-    Each axis's final motion is always in the same direction (`approach_dir`, + on both
-    axes for now), so the gear slack is taken up the same way at every target and
-    backlash doesn't enter the pointing error. The approach direction is a tentative
-    choice: + altitude lifts the tube against gravity; + azimuth is arbitrary. Steps,
-    both axes at once in each phase:
+    Each axis's final motion is in a set direction (`approach_dir`: + on both by default;
+    `MountJog.goto(..., approach=...)` sets it per goto), so the gear slack is taken up
+    the same way at every target and backlash doesn't enter the pointing error. The
+    guide passes the target's tracking direction, so tracking then starts with the
+    gears already engaged (engagement policy, 2026-12-06). Steps, both axes at once in
+    each phase:
       1. **Slew** to the pre-point, `approach_deg` short of the target on the approach
          side, at `slew_dps`. It may move either way, and it stops early (see below), so
          it lands near the pre-point, not on it.

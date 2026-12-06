@@ -237,9 +237,14 @@ class MotorController:
         """Stop one axis, or both."""
         self.command("STOP" if axis is None else f"STOP {axis}")
 
-    def position(self) -> Position:
-        """Current encoder positions (counts and degrees) and status."""
-        f = dict(p.split("=") for p in self.command("POS").split()[1:])
+    def position(self, timeout_s: float = 2.0) -> Position:
+        """Current encoder positions (counts and degrees) and status.
+
+        `timeout_s` bounds the wait for the reply (ControllerError after it). The hub's
+        polling loop passes less than the firmware's 1 s watchdog, so a lost reply is
+        retried before the watchdog stops a moving axis.
+        """
+        f = dict(p.split("=") for p in self.command("POS", timeout_s=timeout_s).split()[1:])
         counts = {a: int(f[a]) for a in AXES}
         return Position(
             counts=counts,

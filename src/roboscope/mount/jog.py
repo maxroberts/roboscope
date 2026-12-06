@@ -33,6 +33,10 @@ Details:
         where the telescope points, so nothing here could check it anyway.
       - The firmware's own checks still apply: speed cap, links, uncommanded motion.
 
+    Gotos take an optional per-axis `approach` direction (default + on both): the guide
+    passes the target's tracking direction, so tracking starts with the gears engaged
+    (the engagement policy, documentation/test_plan_drive_lag.md T7).
+
     Goto safety (the rules for scripted motion, .claude/CLAUDE.md):
       - **Travel window.** Gotos stay within `limit_deg` (config
         mount.test_motion_limit_deg, 10° since 2026-11-27) of an *anchor*: the position
@@ -83,7 +87,10 @@ Details:
     clamped speed.
 
     Connection: a background loop opens the port (which resets the Uno: positions
-    re-zero, default limits return), then polls POS every POLL_S. If the motor boards
+    re-zero, default limits return), then polls POS every POLL_S, waiting at most
+    POLL_TIMEOUT_S (0.4 s) for each reply, so a lost reply is retried before the
+    firmware's 1 s watchdog stops a moving axis; failed polls are logged (at most
+    every 10 s, with a count). If the motor boards
     don't answer (mount off), the port stays open and the status says so; the firmware
     refuses motion until they do. If the port itself fails (Uno unplugged), it's closed
     and reopened every RETRY_S. Encoder LED calibration (`calibrate()`, CAL) is needed
@@ -98,6 +105,7 @@ Details:
     (tests/test_mount_jog.py, tests/test_mount_goto.py, tests/test_mount_guide.py).
 """
 
+import dataclasses
 import logging
 import math
 import threading
@@ -111,6 +119,7 @@ log = logging.getLogger(__name__)
 
 HOLD_S = 0.6                    # heartbeat age at which a held axis is stopped
 POLL_S = 0.1                    # position poll (also feeds the firmware watchdog)
+POLL_TIMEOUT_S = 0.4            # POS reply wait: well under the firmware's 1 s watchdog
 RETRY_S = 5.0                   # reopen interval when the port has failed
 MAX_CPS = 12000.0               # firmware MAX_CPS (firmware/mount_controller; was 6500)
 UNLIMITED_COUNTS = 1_000_000_000      # ~236,000° or more: no soft limit (fits the int32)
@@ -122,7 +131,8 @@ MAX_SWEEP_DPS = 1.0             # cap a caller may ask for instead (the spiral s
 
 
 class MountJog:
-    """Hold-to-move steering, gotos and scripted rates on a MotorController (module notes).
+    """Hold-to-move steering, gotos (with a per-axis approach) and scripted rates on a
+    MotorController (module notes).
 
     Args:
         open_controller: returns a connected MotorController; called by the loop (and
@@ -168,6 +178,7 @@ class MountJog:
         self._track: dict | None = None
         self.track_state: dict = {"state": "idle"}
         self._lock = threading.Lock()
+        self._poll_errors, self._poll_error_logged = 0, 0.0
         self.running = True
         self._thread = threading.Thread(target=self._loop, daemon=True, name="mount-jog")
         self._thread.start()
@@ -304,8 +315,13 @@ class MountJog:
 
     # -- goto --------------------------------------------------------------------
 
-    def goto(self, az_deg: float, alt_deg: float) -> dict:
+    def goto(self, az_deg: float, alt_deg: float, approach: dict | None = None) -> dict:
         """Start a goto to mount angles (az_deg, alt_deg) in the background; return status.
+
+        `approach` ({"az": ±1, "alt": ±1}, optional) sets the direction each axis makes
+        its final move in; the default is `goto_params.approach_dir` (+ on both). Pass
+        the target's tracking direction, so tracking starts with the gears already
+        engaged that way (the engagement policy; the guide's re-acquire does).
 
         Poll `status()["goto"]` for the outcome: {"state": "running" | "done" |
         "failed" | "cancelled", "target", "phase", "error_deg" (final position −
@@ -320,6 +336,12 @@ class MountJog:
         target = {"az": float(az_deg), "alt": float(alt_deg)}
         if not all(math.isfinite(v) for v in target.values()):
             raise ValueError("goto angles must be finite numbers")
+        params = self.goto_params
+        if approach:
+            if any(approach.get(a, 1) not in (1, -1) for a in AXES):
+                raise ValueError("approach must be +1 or -1 per axis")
+            params = dataclasses.replace(params, approach_dir={
+                a: int(approach.get(a, params.approach_dir[a])) for a in AXES})
         mc = self.mc
         if mc is None:
             raise ControllerError(f"mount not connected: {self.error}")
@@ -335,7 +357,7 @@ class MountJog:
                 raise ControllerError("motor board not answering (mount off?)")
             anchor = self.anchor or dict(p.degrees)
             usable = self.limit_deg - EDGE_MARGIN_DEG
-            pre = self.goto_params.pre_point(target)
+            pre = params.pre_point(target)
             for a in AXES:
                 for name, v in (("target", target[a]), ("approach start", pre[a])):
                     if abs(v - anchor[a]) > usable:
@@ -354,7 +376,7 @@ class MountJog:
             self.goto_state = {"state": "running", "target": target, "phase": "",
                                "error_deg": None, "message": "", "started": time.time(),
                                "finished": None}
-            self._goto_thread = threading.Thread(target=self._goto_run, args=(mc, target),
+            self._goto_thread = threading.Thread(target=self._goto_run, args=(mc, target, params),
                                                  daemon=True, name="mount-goto")
             self._goto_thread.start()
         log.info("goto %s started (anchor %s)", target, anchor)
@@ -370,19 +392,19 @@ class MountJog:
     def _goto_phase(self, phase: str) -> None:
         self.goto_state = {**self.goto_state, "phase": phase}
 
-    def _goto_run(self, mc: MotorController, target: dict) -> None:
+    def _goto_run(self, mc: MotorController, target: dict, params: GotoParams) -> None:
         """The goto thread: run_goto, then record the outcome and lift the limits."""
         state, err, msg = "failed", None, ""
         try:
-            err = run_goto(mc, target, self.goto_params,
+            err = run_goto(mc, target, params,
                            {a: self.max_speed(a) for a in AXES},
                            self._goto_command, self._goto_phase)
             state = "done"
-            tol = self.goto_params.tolerance_deg
+            tol = params.tolerance_deg
             off = {a: round(e, 4) for a, e in err.items() if abs(e) > tol}
             if off:
                 msg = f"ended outside the {tol}° tolerance: {off}"
-            self.last_dir = dict(self.goto_params.approach_dir)   # final motion: approach
+            self.last_dir = dict(params.approach_dir)   # final motion: the approach
         except GotoCancelled:
             state = "cancelled"
         except Exception as e:                     # ControllerError, or the port failed
@@ -622,7 +644,7 @@ class MountJog:
                                 log.info("mount %s stopped: no heartbeat for %.1f s",
                                          a, self.hold_s)
                 t_read = time.monotonic()
-                p = mc.position()
+                p = mc.position(timeout_s=POLL_TIMEOUT_S)
                 with self._lock:
                     self.pos, self.pos_t = p, t_read
                     # The firmware stopped an axis itself (limit, link): forget our speed,
@@ -635,8 +657,15 @@ class MountJog:
                 self.error = ("" if all(p.link.values())
                               else "motor board not answering (mount off?): "
                                    + ", ".join(a for a in AXES if not p.link[a]))
-            except ControllerError as e:           # a bad reply: keep the port
+            except ControllerError as e:           # a bad or lost reply: keep the port
                 self.error = str(e)
+                # Logged (at most every 10 s, with a count): a lost POS reply is what
+                # let the firmware watchdog stop tracking on 2026-12-04, unlogged.
+                self._poll_errors += 1
+                if time.monotonic() - self._poll_error_logged > 10:
+                    log.warning("mount poll failed (%d since the last report): %s",
+                                self._poll_errors, e)
+                    self._poll_errors, self._poll_error_logged = 0, time.monotonic()
             except Exception as e:                 # the port failed (unplugged)
                 self.error = f"{type(e).__name__}: {e}"
                 log.error("mount port failed: %s", self.error)

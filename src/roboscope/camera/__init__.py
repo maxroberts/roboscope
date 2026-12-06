@@ -28,8 +28,10 @@ Details:
         top) and the lens-shading choice.
         With `--mount /dev/ttyACM0` the UI also steers the mount
         (`roboscope.mount.jog`, imported only then, so the Zero never needs it), and
-        its Tracking panel runs camera-based calibration and tracking
-        (`roboscope.mount.guide`, built on the hub's own locate).
+        its Tracking panel runs calibration, tracking, re-acquire/find and spiral
+        searches (`roboscope.mount.guide`, built on the hub's own locate and, with
+        data/site.json, a sky model). On the Pis the camera settings persist across
+        restarts (~/.local/state/roboscope/camera_settings.json).
         The UI is two pages sharing `static/common.js`: the full page `/`
         (`static/index.html`) and the phone page `/m` (`static/mobile.html`), where
         phones are sent. With `--network auto` (the hub) the UI's Network panel shows the 3B+'s Wi-Fi

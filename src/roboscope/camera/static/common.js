@@ -13,12 +13,14 @@
       frame; RS.drawFrame draws it with the crosshair, the located-star box and the
       frame stamp;
     - mount steering: RS.makeJog (hold to move, release to stop; the safety rules are
-      in its description), RS.mountState (the header chip's word and the calibration
-      hint);
+      in its description; while closed loop holds a target the pad moves the hold point
+      instead, POST /api/guide/nudge), RS.mountState (the header chip's word and the
+      calibration hint);
     - the tube IMU readout's calculation: RS.imuTracker;
     - the Network panel: RS.networkPanel (GET /api/network, POST /api/network/switch);
-    - the Tracking panel: RS.guidePanel (GET /api/guide, POST /api/guide/*: camera-based
-      calibration and closed-loop tracking, roboscope.mount.guide);
+    - the Tracking panel: RS.guidePanel (GET /api/guide, POST /api/guide/*: calibration,
+      tracking, open loop on the sky model, re-acquire/find, spiral search;
+      roboscope.mount.guide). It also sets RS.guideHolding, which RS.makeJog reads;
     - the Messages box: RS.watchMessages (shown only while a line has text).
 
   Plain browser JavaScript, no build step and no libraries, like the pages.
@@ -192,7 +194,7 @@ const RS = (() => {
      gets each reply's mount status; onError(text) a refused move or stop ("" when a
      move is accepted again). Returns {start(axis, dir), stop(axis), stopAll(), held}
      for keyboard control. */
-  function makeJog({buttons, stopBtn, speed, onStatus, onError}) {
+  function makeJog({buttons, stopBtn, speed, onStatus, onError, nudging = () => RS.guideHolding}) {
     const held = {};
     const mark = () => {
       for (const b of buttons) b.classList.toggle("held", !!held[b.dataset.axis] && held[b.dataset.axis].dir === Number(b.dataset.dir));
@@ -200,17 +202,25 @@ const RS = (() => {
     function start(axis, dir) {
       if (held[axis] && held[axis].dir === dir) return;
       if (held[axis]) clearInterval(held[axis].timer);
-      const beat = () => post("/api/mount/jog", {axis, direction: dir, speed: Number(speed())})
-        .then(s => { onError(""); onStatus(s); })
-        .catch(e => onError("move refused: " + e.message));
+      // While closed loop holds a target, the pad moves its hold point instead of
+      // driving the motor, so the loop follows without reversing an axis (engagement
+      // policy); release then sends nothing. Otherwise it drives the motor as before.
+      const viaGuide = nudging();
+      const beat = viaGuide
+        ? () => post("/api/guide/nudge", {axis, direction: dir}).then(() => onError(""))
+            .catch(e => onError("nudge refused: " + e.message))
+        : () => post("/api/mount/jog", {axis, direction: dir, speed: Number(speed())})
+            .then(s => { onError(""); onStatus(s); })
+            .catch(e => onError("move refused: " + e.message));
       beat();
-      held[axis] = {dir, timer: setInterval(beat, 200)};
+      held[axis] = {dir, viaGuide, timer: setInterval(beat, 200)};
       mark();
     }
     function stop(axis) {
       if (!held[axis]) return;
+      const viaGuide = held[axis].viaGuide;
       clearInterval(held[axis].timer); delete held[axis]; mark();
-      post("/api/mount/stop", {axis}).catch(e => onError("stop: " + e.message));
+      if (!viaGuide) post("/api/mount/stop", {axis}).catch(e => onError("stop: " + e.message));
     }
     function stopAll() {
       for (const a in held) { clearInterval(held[a].timer); delete held[a]; }
@@ -355,17 +365,24 @@ const RS = (() => {
     poll();
   }
 
-  // ---- Tracking panel (camera-based calibration and tracking, roboscope.mount.guide) ----
-  /* Wire the Tracking panel: buttons with data-guide="calibrate" | "closed" | "open" |
-     "sky" (open loop on the sky model) | "reacquire" | "spiral" | "stop" inside `box` (inputs data-spiral="step" | "speed" | "radius"
-     set the spiral search; POST /api/guide/spiral; ■ on the pad stops it where it is), a <dl> `rows` for the state, and `onError(text)` for refusals.
-     Polls GET /api/guide every second while `box` is visible; returns {poll}.
-     Calibrate asks first (it moves each axis ~0.05° in +, ~15 s). Track holds the
-     target on its current pixel (closed loop); Open loop runs the calibrated rates
-     only; Stop ends either (so does the mount's ■). */
+  // ---- Tracking panel (roboscope.mount.guide) ----
+  /* Wire the Tracking panel inside `box`:
+       buttons data-guide = "calibrate" | "closed" (Track) | "open" (calibrated rates) |
+         "sky" (open loop on the sky model) | "reacquire" (the lock's target) |
+         "find" (the target named in the data-find input) | "spiral" | "stop";
+       inputs data-spiral = "step" | "speed" | "radius" (the spiral search; with a name in
+         the data-find input it runs in sky coordinates, following that target);
+     a <dl> `rows` for the state (calibration, lock with its age, travel and staleness,
+     feed-forward source, open-loop drift, re-acquire result) and `onError(text)` for
+     refusals. Polls GET /api/guide every second while `box` is visible; returns {poll}.
+     Calibrate, Re-acquire, Find and the spiral ask first. Stop ends any of them (so does
+     the pad's ■). Sets RS.guideHolding while closed loop holds, so the pad nudges the
+     hold point (POST /api/guide/nudge) instead of driving the motor. */
   function guidePanel(box, rows, onError) {
     const sid = v => (v >= 0 ? "+" : "") + v.toFixed(2) + "×";
     function show(g) {
+      // Pad nudges go to the hold point while closed loop holds (RS.makeJog reads this).
+      RS.guideHolding = g.state === "tracking" && g.phase === "holding" && (g.tracking || {}).mode === "closed";
       const r = {state: g.state + (g.phase ? ` (${g.phase})` : "")};
       if (g.message) r.note = g.message;
       const c = g.calibration;
@@ -382,8 +399,9 @@ const RS = (() => {
       if (t.rates_dps && c) r["rates now"] = `az ${sid(t.rates_dps.az * 3600 / 15.041)}, alt ${sid(t.rates_dps.alt * 3600 / 15.041)}`;
       for (const n of t.notes || []) r["⚠"] = n;
       list(rows, r);
-      if (g.lock) r.lock = `${g.lock.target}, ${Math.round(g.lock.age_s / 60)} min ago` +
-        (g.lock.same_zero ? "" : " (encoders re-zeroed since)");
+      if (g.lock) r.lock = `${g.lock.target}, ${Math.round(g.lock.age_s / 60)} min ago, ` +
+        `${g.lock.path_deg}° of travel since` + (g.lock.same_zero ? "" : ", encoders re-zeroed") +
+        (g.lock.stale ? " (stale: re-acquire searches wider)" : "");
       if (t.feed_forward) r["feed-forward"] = t.feed_forward;
       if (t.drift_px_s) r["open-loop drift"] = `${t.drift_px_s[0]}, ${t.drift_px_s[1]} px/s (offset ${t.offset_px} px, ${t.elapsed_s} s)`;
       if (t.found_by) r["re-acquired"] = `by ${t.found_by} at ${t.found_at}`;
@@ -401,8 +419,8 @@ const RS = (() => {
       catch (e) { list(rows, {state: "status: " + e}); }
     }
     const actions = {
-      calibrate: () => confirm("Calibrate on the target? It should be near the centre, " +
-        "and your last moves ▶ and ▲. Each axis moves ~0.05° in +; takes ~15 s.") &&
+      calibrate: () => confirm("Calibrate on the target? It should be near the centre. " +
+        "Each axis takes up its slack, then moves ~0.05° in +; takes ~15–30 s.") &&
         post("/api/guide/calibrate"),
       closed: () => post("/api/guide/track", {mode: "closed"}),
       open: () => post("/api/guide/track", {mode: "open"}),
@@ -418,9 +436,12 @@ const RS = (() => {
       },
       spiral: () => {
         const v = k => { const el = box.querySelector(`[data-spiral="${k}"]`); return el ? Number(el.value) : undefined; };
-        const p = {step_deg: v("step") ?? 1, speed_dps: v("speed") ?? 0.3, max_radius_deg: v("radius") ?? 4};
+        const fe = box.querySelector("[data-find]"), tgt = fe ? fe.value.trim() : "";
+        const p = {step_deg: v("step") ?? 1, speed_dps: v("speed") ?? 0.15, max_radius_deg: v("radius") ?? 4,
+                   target: tgt || undefined};
         return confirm(`Spiral search around here: steps of ${p.step_deg}° at ${p.speed_dps}°/s, ` +
-          `out to ${p.max_radius_deg}°. Watch the view and press ■ (or Space) when the target appears.`) &&
+          `out to ${p.max_radius_deg}°` + (tgt ? `, following ${tgt}'s motion across the sky` : "") +
+          ". Watch the view and press ■ (or Space) when the target appears.") &&
           post("/api/guide/spiral", p);
       },
       stop: () => post("/api/guide/stop"),
