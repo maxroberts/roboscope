@@ -17,7 +17,7 @@ Details:
       - `roll_deg`: camera rotation about the optical axis.
       - `flip_x`: a mirror image (a star diagonal flips it).
       - `boresight_px`: the pixel the model treats as "where the mount points", usually
-        the image centre for the main camera. For a separate solver camera it's a fixed
+        the image center for the main camera. For a separate solver camera it's a fixed
         offset measured once.
     Used by align.session for narrow-camera observations. The wide camera can bypass it
     by reporting plate-solved directions directly.
@@ -37,7 +37,7 @@ class CameraFrame:
     flip_x: bool = False
     width_px: int = 3280
     height_px: int = 2464
-    boresight_px: tuple[float, float] | None = None     # default: image centre
+    boresight_px: tuple[float, float] | None = None     # default: image center
 
     @property
     def center(self) -> tuple[float, float]:

@@ -8,7 +8,7 @@ Details:
 
     Frames are 2-D arrays on the *analysis grid*. On the Pi that's the raw Bayer frame
     with each 2×2 cell summed (`bin_bayer`), so values are linear in light (no ISP: no
-    gamma, lens shading or colour gains) and there's no demosaicing. Frames are uint16
+    gamma, lens shading or color gains) and there's no demosaicing. Frames are uint16
     from the cameras; float arrays also work.
 
     Speed matters: numpy on the Pi Zero's ARMv6 core is slow (benchmarked 2026-11-25).
@@ -24,15 +24,15 @@ Details:
          brightest region coarsely.
       3. In a window around it, pixels more than k·σ above background (excluding
          isolated single pixels) give an intensity-weighted centroid. The window is
-         re-centred on the centroid until it moves < 0.5 px, and doubled (up to
+         re-centered on the centroid until it moves < 0.5 px, and doubled (up to
          `max_window`) while the detection touches the window's edge, so an extended
          object (a planet, or an out-of-focus or saturated source) is measured whole.
-         Before 2026-12-04 the window was fixed (±12 px) and re-centred once: a
+         Before 2026-12-04 the window was fixed (±12 px) and re-centered once: a
          ~26 px defocused LED was clipped, and its centroid snapped to the 8 px block
          grid in ~30 sensor-px jumps, under-reporting its motion several-fold.
       4. The detection needs ≥ `min_pixels` pixels and SNR ≥ `min_snr`, where
          SNR = flux / (σ·√npix), a background-limited estimate.
-    Coordinates are pixel centres: (0, 0) is the centre of the top-left pixel, x right,
+    Coordinates are pixel centers: (0, 0) is the center of the top-left pixel, x right,
     y down. Converting analysis-grid to full-sensor coordinates is the caller's job
     (`to_sensor_px`).
 
@@ -66,7 +66,7 @@ class StarFix:
 def bin_bayer(raw: np.ndarray) -> np.ndarray:
     """Sum each 2×2 Bayer cell into one pixel (half the size in each axis), same dtype.
 
-    Each cell holds one R, two G and one B pixel, so the sum is a linear, colour-blind
+    Each cell holds one R, two G and one B pixel, so the sum is a linear, color-blind
     brightness. Odd trailing rows or columns are dropped. Integer input must leave
     headroom for ×4: 10-bit raw in uint16 is fine (max 4092); data wider than 14 bits
     would overflow. Rows are added first, then columns, which is ~4× faster on the Pi
@@ -104,7 +104,7 @@ def find_star(img: np.ndarray, k_sigma: float = 5.0, block: int = 8, window: int
         min_snr: minimum flux/(σ·√npix).
         saturation: pixel value at which a pixel is clipped; sets `saturated`.
         max_window: largest half-size the window grows to for an extended object.
-        max_iter: most window passes (re-centring and growing).
+        max_iter: most window passes (re-centering and growing).
     """
     img = np.asarray(img)
     h, w = img.shape
@@ -125,12 +125,12 @@ def find_star(img: np.ndarray, k_sigma: float = 5.0, block: int = 8, window: int
 
     fix = None
     half = window
-    for it in range(max_iter):          # re-centre; grow while the object is clipped
+    for it in range(max_iter):          # re-center; grow while the object is clipped
         y0, y1 = max(0, int(cy) - half), min(h, int(cy) + half + 1)
         x0, x1 = max(0, int(cx) - half), min(w, int(cx) + half + 1)
         win = img[y0:y1, x0:x1].astype(np.float32) - bg
         mask = win > k_sigma * noise
-        # Drop isolated pixels: a real star has a neighbour above threshold.
+        # Drop isolated pixels: a real star has a neighbor above threshold.
         nb = np.zeros_like(mask)
         nb[1:, :] |= mask[:-1, :]
         nb[:-1, :] |= mask[1:, :]
@@ -163,9 +163,9 @@ def find_star(img: np.ndarray, k_sigma: float = 5.0, block: int = 8, window: int
 
 
 def to_sensor_px(x: float, y: float, scale: float) -> tuple[float, float]:
-    """Analysis-grid pixel-centre coordinates → full-sensor pixel-centre coordinates.
+    """Analysis-grid pixel-center coordinates → full-sensor pixel-center coordinates.
 
-    An analysis pixel covering `scale` sensor pixels per axis has its centre at sensor
+    An analysis pixel covering `scale` sensor pixels per axis has its center at sensor
     coordinate (x + 0.5)·scale − 0.5.
     """
     return (x + 0.5) * scale - 0.5, (y + 0.5) * scale - 0.5

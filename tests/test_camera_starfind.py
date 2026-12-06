@@ -33,7 +33,7 @@ def test_centroid_accuracy(x, y):
 
 
 def test_block_edge_star_not_clipped():
-    # Star straddling a block boundary; the re-centring pass must recover the flux.
+    # Star straddling a block boundary; the re-centering pass must recover the flux.
     fix = find_star(star_frame(16.0, 16.0, fwhm=6.0), block=8, window=12)
     assert abs(fix.x - 16) < 0.1 and abs(fix.y - 16) < 0.1
     assert fix.flux > 0.9 * 20000

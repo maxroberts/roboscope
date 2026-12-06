@@ -7,7 +7,7 @@ Summary:
 
 Details:
     Raw SGBRG10 1296x972 (the binned sensor mode, the fast view's field), gain 1
-    (analogue), AE and AWB off. Picks an exposure so the 99.9th percentile is 500-900
+    (analog), AE and AWB off. Picks an exposure so the 99.9th percentile is 500-900
     ADU (10-bit, clip 1023): starts at 20 ms, halves or scales up, up to 8 tries,
     within 0.2 ms-1 s. Then averages 4 frames taken at that exposure (frames are kept
     only once the metadata shows it). Saves per Bayer channel (R, G1, G2, B; black level

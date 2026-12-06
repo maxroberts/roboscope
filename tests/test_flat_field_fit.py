@@ -1,11 +1,11 @@
-"""Tests of scripts/flat_field_fit.py (the flat-field colour-shading fit) on synthetic data.
+"""Tests of scripts/flat_field_fit.py (the flat-field color-shading fit) on synthetic data.
 
 Details:
     The script lives in scripts/, so it is loaded from its path. Synthetic captures: a
-    known smooth colour pattern (R/G and B/G rising towards the edges, as measured on the
+    known smooth color pattern (R/G and B/G rising towards the edges, as measured on the
     telescope) times a different random "scene" per capture, with the scene shifted
     between captures like the mount offsets do. Checks that the fit recovers the pattern
-    (the written correction is its inverse, 1 at the frame centre: within 1.5% on average and 5% in
+    (the written correction is its inverse, 1 at the frame center: within 1.5% on average and 5% in
     the worst cell, which is a corner masked in every capture and so extrapolated; the
     synthetic scene varies far more than the real one did) and that
     clipped blocks are ignored.
@@ -52,7 +52,7 @@ def test_fit_recovers_pattern(tmp_path):
     x = ((xx + 0.5) * ff.RAW_W / cols - ff.RAW_W / 2) / (ff.RAW_W / 2)
     y = ((yy + 0.5) * ff.RAW_H / rows - ff.RAW_H / 2) / (ff.RAW_W / 2)
     for key, k in (("cr", 0.2), ("cb", 0.3)):
-        want = 1 / (1 + k * (x ** 2 + y ** 2))     # 1 at the frame centre (x = y = 0)
+        want = 1 / (1 + k * (x ** 2 + y ** 2))     # 1 at the frame center (x = y = 0)
         got = np.array(d[key]).reshape(rows, cols)
         err = np.abs(got / want - 1)
         # Worst cell: the corner masked as clipped in every capture (extrapolated).

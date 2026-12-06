@@ -139,7 +139,7 @@ class AlignmentSession:
 
 
 def _nearest_first(picks: list, start: AltAz) -> list:
-    """Order alignment picks as a greedy nearest-neighbour path from `start`.
+    """Order alignment picks as a greedy nearest-neighbor path from `start`.
 
     Short hops limit how far errors the model doesn't know yet can grow before the next
     refit. A 1% counts/° error, for example, is 1.4° after a 140° slew but 0.4° after

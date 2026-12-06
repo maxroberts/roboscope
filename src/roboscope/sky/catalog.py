@@ -9,7 +9,7 @@ Details:
         (V), pm_ra_mas, pm_dec_mas;
       - hip is 0 for entries without a Hipparcos number (e.g. Mizar B, 19″ from Mizar),
         so "HIP 0" lookups are meaningless;
-      - neither file is committed (size, and the share-alike licence); both are rebuilt
+      - neither file is committed (size, and the share-alike license); both are rebuilt
         by scripts/fetch_sky_data.py.
     Assumption: HYG's pmra is Hipparcos μα·cosδ (what Skyfield's `ra_mas_per_year`
     expects). Even if it isn't, the error over 26 years is <15″ for the fastest bright

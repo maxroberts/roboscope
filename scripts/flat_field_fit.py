@@ -1,9 +1,9 @@
-"""Fit the camera's fixed colour shading from flat-field captures and write the ISP tables.
+"""Fit the camera's fixed color shading from flat-field captures and write the ISP tables.
 
 Summary:
     Second half of the flat-field calibration (the first is scripts/flat_field_run.sh,
     which captures raw frames at a grid of mount offsets). Reads those captures, finds
-    the colour pattern that stays fixed in the frame while the scene moves, fits a
+    the color pattern that stays fixed in the frame while the scene moves, fits a
     smooth surface to it and writes src/roboscope/camera/lens_shading_ng102.json: the
     16x12 red and blue correction shapes the camera server loads for
     `lens_shading="measured"` (sources.flatten_lens_shading). Runs on the Mac.
@@ -16,27 +16,27 @@ Details:
     Method (`pattern`, `fit_surface`, `cell_shapes`):
       1. Per capture, per block: R/G and B/G (G = mean of the two greens), dropping
          blocks with a clipped pixel (raw >= 1000) or too little signal; each map is
-         divided by its own median, so the scene's overall colour cancels.
+         divided by its own median, so the scene's overall color cancels.
       2. Median across captures per block: the scene moved between captures (the
          mount offsets are up to about a frame), so its texture averages out while a
          pattern fixed to the frame stays.
       3. Fit log(ratio) with a 2-D polynomial of degree 4 in x, y (raw pixels from the
-         sensor centre, divided by half the width, so both axes share a scale).
-      4. Evaluate at the centres of libcamera's 16x12 ALSC cells (over the full 1296x972
+         sensor center, divided by half the width, so both axes share a scale).
+      4. Evaluate at the centers of libcamera's 16x12 ALSC cells (over the full 1296x972
          frame, i.e. the whole sensor) and invert: correction = 1 / fitted ratio,
-         scaled to 1 at the frame centre. The camera server multiplies each colour
-         temperature's mean stock gain by this shape, so the centre keeps the colour
+         scaled to 1 at the frame center. The camera server multiplies each color
+         temperature's mean stock gain by this shape, so the center keeps the color
          rendering the camera was tuned with and the rest of the frame is brought to
-         match it. Why the centre: there light reaches the pixels nearly straight on,
+         match it. Why the center: there light reaches the pixels nearly straight on,
          as with the module's own lens; and AWB can't fix a green/magenta error (it
          only moves along the warm/cool axis), so the tables' level sets that balance.
          Scaling to the frame mean instead (the first version, 2026-11-29) gave the
-         whole frame the average of green centre and magenta edges: purplish.
+         whole frame the average of green center and magenta edges: purplish.
     Brightness (vignetting) is NOT fitted: on a non-uniform scene it follows the
     lighting (2026-11-29: left half said corners -22%, right half +10%). Measure it on
     an evenly lit target before adding a luminance table.
     Output JSON: {"grid": [16, 12], "cr": [...192], "cb": [...192] (row-major, top row
-    first, raw sensor orientation), "fit_rms": {...}, "edge_over_centre": {...},
+    first, raw sensor orientation), "fit_rms": {...}, "edge_over_center": {...},
     "date", "method", "source"}. Prints the fit quality.
 
 Usage:
@@ -78,7 +78,7 @@ def pattern(files: list[str]) -> dict:
 
 
 def block_xy(shape: tuple) -> tuple:
-    """Normalized coordinates of block centres (raw px from the centre / half-width)."""
+    """Normalized coordinates of block centers (raw px from the center / half-width)."""
     h, w = shape
     yy, xx = np.mgrid[:h, :w]
     return ((xx + 0.5) * BLOCK_PX - RAW_W / 2) / (RAW_W / 2), \
@@ -101,7 +101,7 @@ def fit_surface(z: np.ndarray, x: np.ndarray, y: np.ndarray, deg: int = DEG):
 
 
 def cell_shapes(evaluate) -> np.ndarray:
-    """Correction shape (1 / fitted ratio, 1 at the frame centre) at the 16x12 ALSC cells."""
+    """Correction shape (1 / fitted ratio, 1 at the frame center) at the 16x12 ALSC cells."""
     cols, rows = GRID
     yy, xx = np.mgrid[:rows, :cols]
     x = ((xx + 0.5) * RAW_W / cols - RAW_W / 2) / (RAW_W / 2)
@@ -125,8 +125,8 @@ def main(argv=None) -> int:
            "method": f"{len(files)} raw captures at mount offsets (flat_field_run.sh); "
                      "per-capture R/G, B/G normalized by their medians, median across "
                      f"captures, degree-{DEG} polynomial fit of log ratio, inverted at the "
-                     "ALSC cell centres, 1 at the frame centre (scripts/flat_field_fit.py)",
-           "fit_rms": {}, "edge_over_centre": {}, "scatter": {}}
+                     "ALSC cell centers, 1 at the frame center (scripts/flat_field_fit.py)",
+           "fit_rms": {}, "edge_over_center": {}, "scatter": {}}
     for key, name in (("r", "cr"), ("b", "cb")):
         ev, rms = fit_surface(p[key], x, y)
         shape = cell_shapes(ev)
@@ -136,9 +136,9 @@ def main(argv=None) -> int:
         scatter = float(np.mean([np.nanstd(np.log(each / p[key])) for each in p[key + "_each"]]))
         out[name] = [round(float(v), 4) for v in shape.ravel()]
         out["fit_rms"][name] = round(rms, 4)
-        out["edge_over_centre"][name] = round(e_c, 3)
+        out["edge_over_center"][name] = round(e_c, 3)
         out["scatter"][name] = round(scatter, 4)
-        print(f"{name}: {key.upper()}/G edge/centre {e_c:.3f}, fit rms {rms * 100:.1f}%, "
+        print(f"{name}: {key.upper()}/G edge/center {e_c:.3f}, fit rms {rms * 100:.1f}%, "
               f"per-capture scatter {scatter * 100:.1f}%, correction range "
               f"{shape.min():.3f}-{shape.max():.3f}")
     Path(a.out).write_text(json.dumps(out, indent=1) + "\n")

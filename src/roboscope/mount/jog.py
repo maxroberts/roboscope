@@ -49,7 +49,7 @@ Details:
         limit stop (0.3 s ahead) from tripping at slew speed. Afterwards the limits are
         lifted again for manual steering.
       - **Manual commands win.** A jog, Stop or calibrate cancels a running goto: the
-        axes are stopped and the goto thread sends nothing more (`GotoCancelled`).
+        axes are stopped and the goto thread sends nothing more (`GotoCanceled`).
       - **No Sun check here.** The hub doesn't know where the mount points in the sky;
         the caller that turns sky positions into mount angles checks the Sun
         (`AlignmentSession` does, with `Sky.is_safe`).
@@ -66,7 +66,7 @@ Details:
       - **Manual nudges work on top.** A held page button overrides its axis; on
         release (the page's one-axis stop, or heartbeats ending) the axis returns to
         its scripted rate and the window re-anchors where the nudge ended. So the
-        person can re-centre without ending tracking.
+        person can re-center without ending tracking.
       - **Stop of both axes ends them** (the ■ button, Space/Esc, the page losing
         focus while a button is held), as do a goto, encoder calibration, a firmware
         stop event (limit, watchdog, uncommanded motion; not the notes) or the
@@ -113,7 +113,7 @@ import time
 from typing import Callable
 
 from .controller import AXES, ControllerError, MotorController
-from .goto import GotoCancelled, GotoParams, run_goto
+from .goto import GotoCanceled, GotoParams, run_goto
 
 log = logging.getLogger(__name__)
 
@@ -153,7 +153,7 @@ class MountJog:
         self._open = open_controller
         self.hold_s, self.poll_s, self.retry_s = hold_s, poll_s, retry_s
         self.limit_deg, self.goto_params = limit_deg, goto_params
-        self.anchor: dict | None = None       # goto window centre, mount degrees
+        self.anchor: dict | None = None       # goto window center, mount degrees
         self.goto_state: dict = {"state": "idle"}
         self._goto_thread: threading.Thread | None = None
         self._goto_cancel = False
@@ -324,7 +324,7 @@ class MountJog:
         engaged that way (the engagement policy; the guide's re-acquire does).
 
         Poll `status()["goto"]` for the outcome: {"state": "running" | "done" |
-        "failed" | "cancelled", "target", "phase", "error_deg" (final position −
+        "failed" | "canceled", "target", "phase", "error_deg" (final position −
         target, when done), "message", "started", "finished" (epoch s)}.
 
         Raises:
@@ -383,10 +383,10 @@ class MountJog:
         return self.status()
 
     def _goto_command(self, fn):
-        """Run one goto motor command under the lock, unless the goto was cancelled."""
+        """Run one goto motor command under the lock, unless the goto was canceled."""
         with self._lock:
             if self._goto_cancel:
-                raise GotoCancelled()
+                raise GotoCanceled()
             return fn()
 
     def _goto_phase(self, phase: str) -> None:
@@ -405,14 +405,14 @@ class MountJog:
             if off:
                 msg = f"ended outside the {tol}° tolerance: {off}"
             self.last_dir = dict(params.approach_dir)   # final motion: the approach
-        except GotoCancelled:
-            state = "cancelled"
+        except GotoCanceled:
+            state = "canceled"
         except Exception as e:                     # ControllerError, or the port failed
             msg = f"{type(e).__name__}: {e}"
             log.error("goto %s failed: %s", target, msg)
         with self._lock:
             if self._goto_cancel:
-                state, msg = "cancelled", self.goto_state.get("message", "")
+                state, msg = "canceled", self.goto_state.get("message", "")
             else:
                 self._lift_limits(mc)
             self.goto_state = {
@@ -426,14 +426,14 @@ class MountJog:
         if t is None or not t.is_alive() or self._goto_cancel:
             return
         self._goto_cancel = True
-        self.goto_state = {**self.goto_state, "message": f"cancelled by {why}"}
+        self.goto_state = {**self.goto_state, "message": f"canceled by {why}"}
         mc = self.mc
         if mc is not None:
             try:
                 mc.stop()
             finally:
                 self._lift_limits(mc)
-        log.info("goto cancelled by %s", why)
+        log.info("goto canceled by %s", why)
 
     @staticmethod
     def _lift_limits(mc: MotorController) -> None:
@@ -594,7 +594,7 @@ class MountJog:
             self._end_track_locked(f"reached the edge of the travel window ({e})")
 
     def close(self) -> None:
-        """Stop the loop and the mount (cancelling any goto or tracking), close the port."""
+        """Stop the loop and the mount (canceling any goto or tracking), close the port."""
         with self._lock:
             self._cancel_goto_locked("shutdown")
             self._end_track_locked("hub shutting down")

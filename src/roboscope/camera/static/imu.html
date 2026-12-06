@@ -18,15 +18,15 @@
       (hard/soft iron, magnetic not true north), so only a rough guide; sample rate.
     - Three strip charts on a shared time axis (window 10-120 s): accelerometer (g),
       gyro (°/s), magnetometer (raw counts; it only updates at 6.25 Hz, so it steps).
-      x, y and z are solid lines in matplotlib's first three default colours (blue,
+      x, y and z are solid lines in matplotlib's first three default colors (blue,
       orange, green), with a legend and a direct label at each line's end, so identity
-      doesn't rest on colour alone. Hovering shows a crosshair on all three charts and the
+      doesn't rest on color alone. Hovering shows a crosshair on all three charts and the
       values at that moment.
     - A table per axis over the window: latest, mean, SD (sensor noise when the scope
       is still), min, max. Refreshed once a second.
     - Pause freezes the display (data keeps arriving); CSV downloads the window.
   Theme: light only (white background, dark text), unlike the telescope interface's
-  dim-red night view; the user chose this (2026-11-30). Trace colours are matplotlib's
+  dim-red night view; the user chose this (2026-11-30). Trace colors are matplotlib's
   "tab10" defaults C0-C2: #1f77b4, #ff7f0e, #2ca02c.
   Formulas: elevation = atan2(ax, hypot(ay, az)); roll = atan2(ay, az); heading from
   E = m × a, N = a × E, heading = atan2(E·x̂, N·x̂) (0° = magnetic north, 90° = east).
@@ -115,7 +115,7 @@ const view = () => frozen || data;
 const css = name => getComputedStyle(document.body).getPropertyValue(name).trim();
 const colors = () => [css("--s1"), css("--s2"), css("--s3")];
 
-// ---- legends (an SVG line sample in the series' colour and dash) ----
+// ---- legends (an SVG line sample in the series' color and dash) ----
 function drawLegends() {
   const c = colors();
   for (const lg of document.querySelectorAll(".legend"))

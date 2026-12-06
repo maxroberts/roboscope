@@ -31,7 +31,7 @@
     - Collapsible sections (<details>, all closed but Camera):
       Camera: exposure and gain as large log sliders with their values, view
         (fast/raw), fast fps.
-      Image: crosshair (server setting), true colour, flip H/V (this browser only;
+      Image: crosshair (server setting), true color, flip H/V (this browser only;
         the same localStorage keys as the full page, so both pages agree).
       Tube IMU (when status.imu): tilt change, rotation, last bump, |a|, "zero",
         link to /imu; the same calculation as the full page.
@@ -176,7 +176,7 @@
     <input id="exposure_log" type="range" min="-2" max="4" step="0.01"></div>
   <div class="slider"><label>Gain <b id="gain_show">–</b></label>
     <input id="gain_log" type="range" min="0" max="6" step="0.01"></div>
-  <div class="f"><span>View</span><select id="view_sel"><option value="fast">fast (colour)</option><option value="raw">raw (linear)</option></select></div>
+  <div class="f"><span>View</span><select id="view_sel"><option value="fast">fast (color)</option><option value="raw">raw (linear)</option></select></div>
   <div class="f" id="fast_row"><span>Fast fps</span><select id="fast_fps">
     <option>5</option><option>10</option><option>15</option><option>20</option><option>30</option></select></div>
 </details>
@@ -185,7 +185,7 @@
   <summary>Image</summary>
   <div class="toggles">
     <label><input id="crosshair" type="checkbox"> crosshair</label>
-    <label><input id="color" type="checkbox"> true colour</label>
+    <label><input id="color" type="checkbox"> true color</label>
     <label><input id="flip_x" type="checkbox"> flip H</label>
     <label><input id="flip_y" type="checkbox"> flip V</label>
   </div>
@@ -230,7 +230,7 @@ $("msg_clear").addEventListener("click", async () => {
   if (mountOn) try { showMount(await post("/api/mount/clear_events")); } catch (e) { $("m_set_error").textContent = "clear: " + e.message; }
 });
 
-// Theme; true colour and flips are shared with the full page (RS.initPrefs).
+// Theme; true color and flips are shared with the full page (RS.initPrefs).
 $("theme").addEventListener("click", () => { $("theme").textContent = document.body.classList.toggle("day") ? "night" : "day"; });
 RS.initPrefs($("color"), $("flip_x"), $("flip_y"));
 // "full page" keeps this phone on the full page until it opens /m again (index.html's

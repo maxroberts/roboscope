@@ -7,7 +7,7 @@
   What's here (each documented where it is defined):
     - helpers: RS.$, RS.fmt, RS.list, RS.post (POST JSON, throws the server's "error"),
       RS.logError (an error line on the page plus POST /api/client_log);
-    - display preferences shared by both pages through localStorage: true colour and
+    - display preferences shared by both pages through localStorage: true color and
       flip H/V on top of the base 180° rotation (RS.BASE_FLIP; RS.initPrefs);
     - the live view: RS.runStream reads /stream?type=octet and hands over the newest
       frame; RS.drawFrame draws it with the crosshair, the located-star box and the
@@ -51,7 +51,7 @@ const RS = (() => {
   // both axes by default (the user's choice, 2026-11-29: the scene then moves the right
   // way with the mount buttons). The flip H/V boxes flip relative to it
   // ("roboscope.flip2_x/y"; the older absolute "roboscope.flip_*" keys are dropped).
-  // True colour ("roboscope.color", default on) toggles class "color" on <body>.
+  // True color ("roboscope.color", default on) toggles class "color" on <body>.
   const BASE_FLIP = {x: true, y: true};
   function initPrefs(colorBox, flipX, flipY) {
     colorBox.checked = localStorage.getItem("roboscope.color") !== "0";
@@ -68,7 +68,7 @@ const RS = (() => {
   }
 
   // ---- Live view ----
-  // runStream reads /stream?type=octet (the multipart stream labelled as plain bytes,
+  // runStream reads /stream?type=octet (the multipart stream labeled as plain bytes,
   // which browsers stream to fetch() without special handling) and splits the parts
   // itself ("--frame", headers with Content-Length, X-Seq, X-Wall-Time, a blank line,
   // the JPEG). Only the newest frame is decoded if decoding falls behind. Calls
@@ -393,7 +393,7 @@ const RS = (() => {
         r.checks = `axes ${c.axis_angle_deg.toFixed(0)}° apart` +
           (c.alt_estimate_deg != null ? `, alt≈${c.alt_estimate_deg.toFixed(0)}°` : "") +
           (c.dec_estimate_deg != null ? `, dec≈±${c.dec_estimate_deg.toFixed(0)}°` : "");
-      } else r.calibration = "none yet: centre the target, then Calibrate";
+      } else r.calibration = "none yet: center the target, then Calibrate";
       const t = g.tracking || {};
       if (t.error_arcsec != null) r.error = `${t.error_arcsec}″ (rms ${t.rms_arcsec}″)`;
       if (t.rates_dps && c) r["rates now"] = `az ${sid(t.rates_dps.az * 3600 / 15.041)}, alt ${sid(t.rates_dps.alt * 3600 / 15.041)}`;
@@ -419,7 +419,7 @@ const RS = (() => {
       catch (e) { list(rows, {state: "status: " + e}); }
     }
     const actions = {
-      calibrate: () => confirm("Calibrate on the target? It should be near the centre. " +
+      calibrate: () => confirm("Calibrate on the target? It should be near the center. " +
         "Each axis takes up its slack, then moves ~0.05° in +; takes ~15–30 s.") &&
         post("/api/guide/calibrate"),
       closed: () => post("/api/guide/track", {mode: "closed"}),

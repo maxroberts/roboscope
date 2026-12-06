@@ -292,7 +292,7 @@ Encoder readout is not yet working.
 - Derived (with these figures): 1× sidereal (15.041″/s) = **12.9 counts/s (Az)** and
   **17.7 counts/s (Alt)**, i.e. speed values ≈ **5,540 (Az)** and **7,590 (Alt)** at
   ~429.5 per count/s.
-- **Safety miss:** the "30°" target used the DS figure, so azimuth actually travelled
+- **Safety miss:** the "30°" target used the DS figure, so azimuth actually traveled
   **48° from start, past the user's ±45° cable limit.** Rule since: targets and limits
   use measured counts/° with margin, and a short calibration move comes before any long
   move on unverified scaling.
@@ -645,7 +645,7 @@ the Mac.
   *(threshold as commonly cited; not verified against Raspberry Pi documentation)*.
   It only says below or above, not by how much.
 - While it is set, the CPU is held at 600 MHz instead of 1.4 GHz.
-- The kernel logs "Undervoltage detected" / "Voltage normalised".
+- The kernel logs "Undervoltage detected" / "Voltage normalized".
 
 Measurements:
 - **Idle and load:** idle is the Pi doing nothing. Load is 4 shell busy-loops for
@@ -791,7 +791,7 @@ send, to when the Zero opens `usb0`):
 - **Likely mechanism (not proven):**
   - Linux's `usbnet` host driver times out its transmit queue after 5 s (seen on the
     3B+ as `NETDEV WATCHDOG: transmit queue 0 timed out`) and cancels its pending sends.
-  - Cancelling an OUT transfer that the Zero is still NAKing, because no receive buffer
+  - Canceling an OUT transfer that the Zero is still NAKing, because no receive buffer
     is queued while `usb0` is down, can leave dwc2's OUT endpoint stuck. The Zero then
     receives 1 frame and nothing more.
   - The `GOUTNAKEFF` / `EPDisable` timeouts appear only when `g_ether` is unloaded from
@@ -1337,8 +1337,8 @@ messages:
 - In the fast view, locate takes 0.8–1.0 s through the hub (10 ms exposures) and a raw
   `.npy` download 0.94 s: the Zero switches to its raw setup on demand. The stream
   resumes ~2.6 s after the last raw request (RAW_HOLD_S 1.5 s plus the switch).
-- A 200 ms / gain 8 snapshot (cover off, an out-of-focus bright scene) shows colour
-  working but with **a cyan centre and magenta edges**: the ISP's lens-shading
+- A 200 ms / gain 8 snapshot (cover off, an out-of-focus bright scene) shows color
+  working but with **a cyan center and magenta edges**: the ISP's lens-shading
   correction is tuned for the camera module's own lens, not the telescope. Fixable
   with a tuning file that makes the lens-shading table flat (done in code 2026-11-29,
   see below). At 200 ms
@@ -1368,25 +1368,25 @@ messages:
 ## 2026-11-29: flat lens shading for the fast view
 - **Correction (later the same day):** this entry's premise was wrong. The cast is
   not caused by the stock tables; it is a fixed pattern already in the raw data. See
-  "colour shading: in the raw data, corrected with measured tables" below.
+  "color shading: in the raw data, corrected with measured tables" below.
 - What lens shading is and why the stock tables are wrong at prime focus:
   hardware/camera_pi/README.md, "Lens shading (fast view)".
 - The Zero's and the 3B+'s `ov5647.json` are identical (md5 3ed84db8…, both from
   `libcamera-ipa`), so the tables read on the 3B+ are the ones the camera uses. Range
   across the frame: luminance 1.004–2.263; Cr 1.031–1.105 (3000 K), 1.295–1.488
   (5000 K), 1.511–1.569 (6500 K); Cb 1.659–1.839, 1.161–1.271, 1.151–1.255. Red rises
-  towards the edges and blue peaks in the centre at every temperature.
-- Source of the fast view's cyan centre / magenta edges, from the Zero's
+  towards the edges and blue peaks in the center at every temperature.
+- Source of the fast view's cyan center / magenta edges, from the Zero's
   `/usr/share/libcamera/ipa/rpi/vc4/ov5647.json`, `rpi.alsc` (read 2026-11-27): a
-  16×12 luminance table from 1.01 at the centre to 2.24 in the corners, applied at
-  `luminance_strength` 0.5; colour tables that vary across the frame (Cr at 3000 K:
-  centre 1.031, corner 1.105; Cb: 1.831 and 1.684); and the adaptive correction on.
+  16×12 luminance table from 1.01 at the center to 2.24 in the corners, applied at
+  `luminance_strength` 0.5; color tables that vary across the frame (Cr at 3000 K:
+  center 1.031, corner 1.105; Cb: 1.831 and 1.684); and the adaptive correction on.
   All of it is tuned for the module's own lens, which is removed at prime focus. Auto
   white balance then shifts the whole frame. The raw view and locate don't use the ISP
   and are unaffected.
 - Change: `lens_shading` setting, default "flat". The Zero's server opens the camera
-  with a copy of the stock tuning in which each colour table is its own mean (keeps
-  the per-colour-temperature gain AWB was tuned with), the luminance table is 1.0 and
+  with a copy of the stock tuning in which each color table is its own mean (keeps
+  the per-color-temperature gain AWB was tuned with), the luminance table is 1.0 and
   `n_iter` is 0 (adaptive off). "stock" reopens it with the unmodified file. The page
   has a "Lens shading" control. Nothing on the Pi's disk changes.
 - On the Zero (06:12–06:21): the first version never applied the flat tables. Every
@@ -1401,10 +1401,10 @@ messages:
   with stock first, then reopens with flat.
 - After the fix: startup logs stock then `/tmp/tmp…` (flat); switching to stock and
   back logs each file in turn, and the stream pauses 1.2–1.5 s per switch.
-- **Not yet checked: the colour itself.** The scene was dark (green ~17 of 255 at
-  10 ms gain 1, unchanged at 300 ms gain 8, before sunrise), so centre/edge colour
+- **Not yet checked: the color itself.** The scene was dark (green ~17 of 255 at
+  10 ms gain 1, unchanged at 300 ms gain 8, before sunrise), so center/edge color
   ratios were noise. Repeat in daylight or with a lamp: `/api/jpeg` frames with flat
-  vs stock, compare centre and edge R/G and B/G, and check white balance looks right.
+  vs stock, compare center and edge R/G and B/G, and check white balance looks right.
 
 ## 2026-11-29: automatic OS upgrades off; upgrade by hand (both Pis)
 - Why: after power-up the apt timers catch up on missed runs. On the Zero
@@ -1432,10 +1432,10 @@ messages:
   traffic) and the page shows progress. Accepted risk: anyone who can open the page
   can start an upgrade.
 
-## 2026-11-29: camera gain: analogue to ~12x, digital above
+## 2026-11-29: camera gain: analog to ~12x, digital above
 - Question: libcamera accepts AnalogueGain 1-63.94 for the OV5647; is all of it real
-  (analogue) gain? Method: `scripts/camera_gain_probe.py` on the Zero (camera server
-  stopped ~1 min): dark frames at 0.2 ms, raw 10-bit, one Bayer colour (G1), central
+  (analog) gain? Method: `scripts/camera_gain_probe.py` on the Zero (camera server
+  stopped ~1 min): dark frames at 0.2 ms, raw 10-bit, one Bayer color (G1), central
   half, two frames per gain.
 
   | gain | sigma ADU | sigma/gain | dark mean | values near the dark level |
@@ -1451,63 +1451,63 @@ messages:
   | 48 | 5.25 | 0.11 | 5.0 | clipped at 0, unreliable |
   | 63.9 | 6.34 | 0.10 | 6.4 | clipped at 0, unreliable |
 
-- Conclusion: analogue up to at least 12x (every code used, noise referred to gain 1
+- Conclusion: analog up to at least 12x (every code used, noise referred to gain 1
   falling 0.52 -> 0.17). From 16x the sensor multiplies digitally (missing codes), and
   noise/gain stops improving (0.15-0.17 from 8x to 32x). libcamera's DigitalGain stayed
   1.03 throughout, so the multiplication is inside the sensor, in the raw data. The
   dark level also sinks and clips at 0 above ~16x, cutting off the low side of the
   background noise. Practical rule: gain <= ~12; for more signal use a longer exposure.
-  The falling noise/gain at 48-64 is an artefact of the clipping.
+  The falling noise/gain at 48-64 is an artifact of the clipping.
 - The first attempt through the hub (2x2-summed frames, median-based noise) was too
   coarse: sums hide a per-pixel step and the median quantized the noise. The per-pixel
   probe replaced it.
-- Recorded: config/hardware_calibration.json cameras.narrow.max_analogue_gain (12,
+- Recorded: config/hardware_calibration.json cameras.narrow.max_analog_gain (12,
   sigma 4) and read_noise_adu_gain1 (0.52). The camera page's gain slider marks 12x.
 
-## 2026-11-29: colour shading: in the raw data, corrected with measured tables
-- Trigger: with a lit scene (a tree, in focus) the fast view's colours looked right at
-  dawn and turned washed out, with a green centre and magenta edges, after sunrise. The
+## 2026-11-29: color shading: in the raw data, corrected with measured tables
+- Trigger: with a lit scene (a tree, in focus) the fast view's colors looked right at
+  dawn and turned washed out, with a green center and magenta edges, after sunrise. The
   user rightly doubted the "it's the stock tables" explanation. Tests, in order:
   1. Software state: no restart, error or code change on the Zero between "good" and
      "bad" (same process since 06:44, code from 06:19); a fresh restart gave identical
-     colour (centre R/G 0.81 / edge 1.09 both times). The cast is in the Zero's JPEGs,
+     color (center R/G 0.81 / edge 1.09 both times). The cast is in the Zero's JPEGs,
      so the page (flip) can't cause it. The 2026-11-27 out-of-focus snapshot (stock
      tables) shows the same pattern.
   2. Washed-out look: overexposure as the light grew (31.6 ms x gain 11.3 unchanged).
      At 4-8 ms the leaves were green and red berries visible again. The radial cast
      stayed.
   3. Raw vs processed in the same request (probe on the Zero, each tuning in its own
-     process): raw R/G edge/centre 1.30, B/G 1.37 with every tuning; processed 1.38-1.49
+     process): raw R/G edge/center 1.30, B/G 1.37 with every tuning; processed 1.38-1.49
      and 1.37-1.57. The ISP follows the raw data; the stock tables mainly change edge
      brightness. (In one run that switched tuning three times in one process, the later
      tunings didn't take effect; unexplained. The server's switching was confirmed by
      separate measurements.)
   4. Scene vs fixed: a 0.159 deg az move (half a frame, via the hub's jog API, guarded,
-     returned to within 0.009 deg) shifted the tree but not the colour pattern: fixed
+     returned to within 0.009 deg) shifted the tree but not the color pattern: fixed
      to the camera/telescope.
 - Measurement (scripts/flat_field_run.sh): 16 raw captures at a 4x4 grid of offsets
   (+-0.3 deg az, +-0.2 deg alt; returned to +0.002/-0.001 deg; camera server stopped
-  ~5 min), fitted by scripts/flat_field_fit.py: R/G edge/centre 1.306, B/G 1.372, up
+  ~5 min), fitted by scripts/flat_field_fit.py: R/G edge/center 1.306, B/G 1.372, up
   to 1.41 / 1.55 in the corners; fit rms 1.0% / 1.6%; per-capture scatter 1.8% / 3.7%;
-  minimum exactly at the frame centre. Brightness could not be measured (left half:
+  minimum exactly at the frame center. Brightness could not be measured (left half:
   corners 0.78, right half 1.10: the scene's lighting). Data: data/flat_field_20261129
   (not committed). Recorded: hardware_calibration.json
-  cameras.narrow.colour_shading_{rg,bg}_edge_over_centre.
-- Cause: unknown; the centred, fixed pattern fits sensor microlenses made for the stock
+  cameras.narrow.color_shading_{rg,bg}_edge_over_center.
+- Cause: unknown; the centered, fixed pattern fits sensor microlenses made for the stock
   lens's steep light. The IR-cut filter question is open (the user doesn't think it
   was removed; nothing in software can remove it).
 - Correction, two lessons:
-  - First tables (scaled to mean 1, then to 1 at the centre) made the frame evenly
-    purple, identical either way: libcamera divides each colour table by its own
+  - First tables (scaled to mean 1, then to 1 at the center) made the frame evenly
+    purple, identical either way: libcamera divides each color table by its own
     minimum, per channel (raspberrypi/libcamera alsc.cpp compensateLambdasForCal, read
     via GitHub 2026-11-29), so only a table's shape counts and the correction raised
-    red and blue in the centre. AWB couldn't undo it (it moves along its colour-
-    temperature curve). The same reading found `normalise` and `reaverage` in that
+    red and blue in the center. AWB couldn't undo it (it moves along its color-
+    temperature curve). The same reading found `normalize` and `reaverage` in that
     file to be no-ops as written (std::for_each discarding results); not relied on.
-  - Fix: also multiply the AWB ct_curve's r and b by the centre boost (x1.402, x1.523).
+  - Fix: also multiply the AWB ct_curve's r and b by the center boost (x1.402, x1.523).
     A probe confirmed it before it went into the code.
 - Result (hub, 8.91 ms, gain 6.06): "measured" R/G 0.64/0.66/0.65 and B/G 0.79/0.79/0.77
-  (centre/mid/edge) vs "flat" 0.75/0.96/1.11 and 0.71/0.94/1.14. Even across the frame.
+  (center/mid/edge) vs "flat" 0.75/0.96/1.11 and 0.71/0.94/1.14. Even across the frame.
   The overall tint is AWB's (on an almost all-green scene it chose ~3600 K: a little
   teal). "measured" is now the default.
 
@@ -1526,7 +1526,7 @@ messages:
     tends to end short (−0.005 to −0.007°), as the stop-early rule intends.
   - These are *encoder* errors. Backlash and slip don't show in them, so true
     pointing error still needs the camera (the daytime test).
-- Cancel: Stop, 0.8 s into a goto to +3° az, cancelled it.
+- Cancel: Stop, 0.8 s into a goto to +3° az, canceled it.
   - Azimuth coasted 0.27° after the Stop at 2°/s, then held still.
   - The goto sent nothing more, and the soft limits were lifted again.
   - At that moment altitude was at −0.93°. Its slew back to the pre-point (−0.5°)
@@ -1640,21 +1640,21 @@ messages:
   the 1.5 s coast grace. All finished (final errors ≤ 0.008°), **no events of any
   kind** (so coast after a stop raises no false bump or glitch), `get_throttled` 0x0.
   The glitch, bump and cleared reports themselves haven't occurred on hardware yet.
-- **Flat field re-measured on a grey overcast sky** (16:15–16:25; the user
-  pointed the scope at plain grey sky and offered it for calibration). scripts/flat_field_run.sh: 16
+- **Flat field re-measured on a gray overcast sky** (16:15–16:25; the user
+  pointed the scope at plain gray sky and offered it for calibration). scripts/flat_field_run.sh: 16
   positions, all captured; mount returned to within 0.003°. The light faded during the
   run (exposure at gain 1 rose from 320 to 770 ms). Fit (scripts/flat_field_fit.py,
-  data/flat_field_20261203, not committed): R/G edge/centre **1.260**, B/G **1.134**;
+  data/flat_field_20261203, not committed): R/G edge/center **1.260**, B/G **1.134**;
   fit rms 0.6% / 0.5%; per-capture scatter 0.1% / 0.2%, a tenth of the 2026-11-29 run
   on a tree through a window (1.306 / 1.372, scatter 1.8% / 3.7%).
   - Red agrees with 2026-11-29 within 4%; blue differs a lot (1.37 vs 1.13). Either the
-    blue shading depends on the light's spectrum (foliage vs grey sky), or the textured
+    blue shading depends on the light's spectrum (foliage vs gray sky), or the textured
     green scene biased the earlier blue fit. Not settled; a repeat on another sky (or
     with a known light source) would tell.
   - The new table replaced lens_shading_ng102.json and was deployed to both Pis. On the
-    same sky, fast view, corner/centre colour ratios went from up to 5% off (bottom
+    same sky, fast view, corner/center color ratios went from up to 5% off (bottom
     corners greenish) to within 1–2% (rough: JPEGs near white). Recorded in
-    hardware_calibration.json (cameras.narrow.colour_shading_*).
+    hardware_calibration.json (cameras.narrow.color_shading_*).
 
 ## 2026-12-04: 12 V battery to 5 V converter for the Pis (Tekivi SJ-LED-DC-DC)
 - Purpose: run the 3B+ (and the Zero and Uno it powers over USB) from the mount's 12 V
@@ -1684,7 +1684,7 @@ messages:
   1.1 A from the battery at 80% efficiency.
 - Open: the system's actual 5 V current (read from the bench supply with the camera
   streaming); the output voltage to set (5.25 V hoped for with the short cable; check
-  `vcgencmd get_throttled` under load); behaviour when the mount's motors pull the
+  `vcgencmd get_throttled` under load); behavior when the mount's motors pull the
   shared battery down.
 - References:
   1. Texas Instruments, *LM2596 SIMPLE SWITCHER® Power Converter 150-kHz 3-A Step-Down
@@ -1733,7 +1733,7 @@ Data: `data/backlash_20261204_162401.json` (run 1) and `_163855.json` (run 2), f
   `find_star`'s fixed ±12 px window, so its centroid snapped to the 8 px block grid in
   ~30 sensor-px jumps and under-reported motion several-fold (run 1, discarded). It also
   put the page's green box off the LED. The window now grows while the object is
-  clipped and re-centres until stable; afterwards the LED's centroid was steady to
+  clipped and re-centers until stable; afterwards the LED's centroid was steady to
   ±1 px and the box sat on it (user). Saturn (rings ~45″) needs the same.
 - **Run 2, altitude (consistent):** after every reversal a dead zone of
   **0.023–0.025° (~87″) of encoder travel**, then ~1,500 px/° of image motion, the

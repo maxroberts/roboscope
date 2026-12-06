@@ -346,7 +346,7 @@ class SimulatedController:
     integrate the commanded speed over time, soft limits (refusal plus predictive
     stop), the watchdog, the calibration gate, boards not answering (`boards_on=False`,
     as when the mount is off), and the reply formats. Speed
-    regulation, coast and backlash are not modelled.
+    regulation, coast and backlash are not modeled.
     """
 
     def __init__(self, calibrated: bool = True, watchdog_s: float = 1.0,
@@ -385,7 +385,7 @@ class SimulatedController:
     def close(self) -> None:
         pass
 
-    # behaviour
+    # behavior
     def _emit(self, text: str) -> None:
         self._out.put((text + "\n").encode())
 

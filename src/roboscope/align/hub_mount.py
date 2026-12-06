@@ -28,7 +28,7 @@ class HubMount:
 
     Errors: `goto` and `position` raise `roboscope.camera.client.CameraError` when the
     hub refuses (outside the window, not calibrated, ...), the goto fails or is
-    cancelled, or the mount isn't connected.
+    canceled, or the mount isn't connected.
     """
 
     def __init__(self, client, timeout_s: float = 120.0):

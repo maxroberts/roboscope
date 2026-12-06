@@ -251,9 +251,9 @@ superseded: the handbox is no longer used. Where things stand:
 - **Host Pi 3B+ in service.** It holds the Uno and runs the camera hub. The telescope interface
   steers the mount (arrow keys or buttons) and starts OS upgrades on both Pis.
 - **Camera on the scope** since 2026-11-27, at prime focus on the 102:
-  - a 30 fps colour fast view and a raw 10-bit view;
-  - colour shading corrected with tables measured through the telescope;
-  - the gain limit measured (analogue to about 12×).
+  - a 30 fps color fast view and a raw 10-bit view;
+  - color shading corrected with tables measured through the telescope;
+  - the gain limit measured (analog to about 12×).
   - **Not yet tested on a star.**
 - **Not measured yet:** backlash, slip, the camera's plate scale, roll and boresight,
   and the pointing model's hardware terms. They are blank in
@@ -268,7 +268,7 @@ superseded: the handbox is no longer used. Where things stand:
      - gotos stay within ±10° of where the page last steered.
 
      On the hardware (2026-11-30): seven 2° gotos all done, in 5–7 s, within 0.0075°
-     by the encoders. Stop cancelled a goto mid-slew, and the window refused a +9.5°
+     by the encoders. Stop canceled a goto mid-slew, and the window refused a +9.5°
      target (hardware_findings.md).
   2. **Daytime test on distant scenery, well away from the Sun.** Measure plate scale,
      roll, and backlash and slip from image shifts.
@@ -292,7 +292,7 @@ Since 2026-11-30, mostly hardware robustness and running the telescope away from
   encoders, so the IMU or a plate solve must catch them (hardware_findings.md,
   2026-12-03). The firmware's uncommanded-motion guard now tells a one-poll glitch, a
   real runaway and a bump apart, and retries Stop.
-- **Camera:** colour shading re-measured on an overcast sky (much cleaner fit).
+- **Camera:** color shading re-measured on an overcast sky (much cleaner fit).
 - **Field operation**, all tested on hardware:
   - the 3B+ joins the phone hotspot (172.20.10.14) in preference to home Wi-Fi: at
     boot, or ~1 s after the hotspot appears;

@@ -54,7 +54,7 @@ where refraction is large), visited nearest-first. The page suggests them
 (`StarCatalog.alignment_candidates`); the user can pick.
 
 **4. Seeding the first star**, in order of preference:
-- **(a)** the user centres the first star by hand (as on the first night) and presses
+- **(a)** the user centers the first star by hand (as on the first night) and presses
   "this is X";
 - **(b)** the IMU: accelerometer for level and altitude, magnetometer for a rough
   heading, after their calibration (T0.2, M1);

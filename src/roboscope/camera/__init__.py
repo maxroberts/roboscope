@@ -4,9 +4,9 @@ Details:
     The narrow camera (Pi Zero W + OV5647 at the focuser) is served in two layers, both
     by `server.py`:
       - **Camera Zero** (`--source pi`, system service `roboscope-camera`): owns the
-        camera. In the default **fast view** it streams colour JPEGs made by the
+        camera. In the default **fast view** it streams color JPEGs made by the
         camera's hardware encoder (640×480, up to 30 fps, ~20 KB each; `/stream`), with
-        the sensor's fixed colour shading corrected by measured tables by default
+        the sensor's fixed color shading corrected by measured tables by default
         (`lens_shading`; sources.flatten_lens_shading, lens_shading_ng102.json); in
         the **raw view**, and briefly in the fast view whenever a locate or raw download
         needs one, it captures linear raw frames, bins them and offers them on
@@ -23,7 +23,7 @@ Details:
         (demand-matched capture). Locate and raw downloads always fetch full-size frames.
         The hub renders the raw-view preview, runs locate and serves the UI on all the
         3B+'s addresses (http://roboscope.local/, port 80 redirected to 47623). The page draws the stream into a canvas with its own overlays
-        (crosshair, star box, frame stamp and age), a "true colour" toggle, display-only
+        (crosshair, star box, frame stamp and age), a "true color" toggle, display-only
         orientation (shown rotated 180° by default, with horizontal/vertical flips on
         top) and the lens-shading choice.
         With `--mount /dev/ttyACM0` the UI also steers the mount
@@ -77,7 +77,7 @@ Details:
 
     Data conventions:
       - Frames are linear raw counts with 2×2 Bayer cells summed (no ISP processing).
-      - Positions are full-sensor pixel centres (2592×1944; x right, y down) in raw
+      - Positions are full-sensor pixel centers (2592×1944; x right, y down) in raw
         sensor orientation, whatever the sensor mode.
 
     Measured (2026-11-26, binned mode, hub pulling 4 fps, one viewer):

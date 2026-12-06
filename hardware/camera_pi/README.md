@@ -127,12 +127,12 @@ macOS and Linux). Wi-Fi stays up for management and updates.
   - the raw-view preview defaults to 2 fps at JPEG quality 70 (rendered by the hub in
     normal use; this server still renders it for direct viewers);
   - since 2026-11-27 the default is the **fast view**: the camera's ISP makes a
-    640×480 colour image and the hardware encoder compresses it (picamera2
+    640×480 color image and the hardware encoder compresses it (picamera2
     `MJPEGEncoder`, ~20 KB per frame), with no raw stream configured. Measured: 30 fps
     end to end at ~87% of the Zero's CPU, frames ~16 ms old at the hub. A locate or raw
     download switches the camera to its raw setup for ~1–2.5 s. With the raw stream
     configured alongside, the Zero maxed out at ~20 fps (hardware_findings.md,
-    2026-11-27). Its colour shading is corrected with measured tables by default; see
+    2026-11-27). Its color shading is corrected with measured tables by default; see
     "Lens shading" below;
   - the frame stamp (`#<frame number> <capture time>` and the frame's age) is drawn by
     the page from each stream part's headers, no longer into the image (until
@@ -153,27 +153,27 @@ macOS and Linux). Wi-Fi stays up for management and updates.
     0.4–0.7 s, about 0.15 s slower, because fresh frames are further apart.
 - Sensor facts used by the code:
   - raw SGBRG10 unpacked, right-aligned 0..1023;
-  - exposure 0.13 ms to 3.07 s, gain 1 to 63.9, but only up to ~12× is analogue (real):
+  - exposure 0.13 ms to 3.07 s, gain 1 to 63.9, but only up to ~12× is analog (real):
     above it the sensor multiplies digitally (values step by 2 at 16×, by 4 at 32×) and
     the dark level clips at 0, so use longer exposures instead (2026-11-29,
-    `scripts/camera_gain_probe.py`; `cameras.narrow.max_analogue_gain` in
+    `scripts/camera_gain_probe.py`; `cameras.narrow.max_analog_gain` in
     config/hardware_calibration.json). Read noise at gain 1: 0.52 ADU (10-bit);
   - controls take effect 3 frames after they're set.
   The probe that measured these was a one-off and isn't kept.
 
 ## Lens shading (fast view)
-- **What it is:** a brightness change across the frame that depends on colour. A small
+- **What it is:** a brightness change across the frame that depends on color. A small
   lens vignettes, so its corners get less light, and light reaches the edge pixels at
-  a steeper angle, where the pixels' microlenses and colour filters pass red, green
+  a steeper angle, where the pixels' microlenses and color filters pass red, green
   and blue differently. The ISP undoes this with gain tables (`rpi.alsc` in
   `/usr/share/libcamera/ipa/rpi/vc4/ov5647.json`, package `libcamera-ipa`): a 16×12
-  luminance table for all colours, red (Cr) and blue (Cb) tables per colour
+  luminance table for all colors, red (Cr) and blue (Cb) tables per color
   temperature, and an adaptive part that adjusts them from the image. They are gains
-  per region, so they can't correct chromatic aberration (colours focusing at
+  per region, so they can't correct chromatic aberration (colors focusing at
   different places), which needs light moved, not scaled.
-- **What we found (2026-11-29, hardware_findings.md):** the fast view's green centre
+- **What we found (2026-11-29, hardware_findings.md):** the fast view's green center
   and magenta edges are **already in the raw sensor data**: red/green rises 1.31× and
-  blue/green 1.37× from centre to edge (up to 1.41× and 1.55× in the corners), centred
+  blue/green 1.37× from center to edge (up to 1.41× and 1.55× in the corners), centered
   on the sensor and fixed in the frame when the scene moves. The stock tables were not
   the cause (an earlier version of this note said they were); they mainly brighten the
   edges (corners up to 2.26× at `luminance_strength` 0.5). The likely cause is the
@@ -184,24 +184,24 @@ macOS and Linux). Wi-Fi stays up for management and updates.
   - "measured" (default): tables from that measurement (`lens_shading_ng102.json` in
     the camera package, made by `scripts/flat_field_fit.py` from
     `scripts/flat_field_run.sh` captures), which lower red and blue towards the
-    edges to match the centre. libcamera divides each colour table by its own
-    minimum, so this comes out as red and blue raised in the centre; the server
-    therefore also scales the AWB colour-temperature curve by that boost
+    edges to match the center. libcamera divides each color table by its own
+    minimum, so this comes out as red and blue raised in the center; the server
+    therefore also scales the AWB color-temperature curve by that boost
     (×1.40 red, ×1.52 blue), or the whole frame turns purple. Luminance 1.0,
     adaptive off;
-  - "flat": no correction across the frame (each colour table its own average);
+  - "flat": no correction across the frame (each color table its own average);
   - "stock": the file as shipped (for the module's own lens).
   A change closes and reopens the camera (the stream pauses 1.2–1.5 s). No file on
   the Pi changes. The raw view and locate don't use the ISP and are unaffected.
 - **Checked on the scene (2026-11-29):** with "measured", red/green and blue/green are
-  even across the frame (0.64–0.66 and 0.77–0.79, centre to edge), against 0.75 →
+  even across the frame (0.64–0.66 and 0.77–0.79, center to edge), against 0.75 →
   1.11 and 0.71 → 1.14 with "flat". libcamera logs which file each open uses
   (`journalctl -u roboscope-camera | grep "Using tuning"`).
 - **Limits:** the overall tint is auto white balance's choice: on a scene that is
   almost all green it picked ~3600 K and the image looked a little teal. The tables
   were measured in one light (morning daylight through a window) and are used at
-  every colour temperature; if part of the pattern depends on the light (e.g. infrared),
+  every color temperature; if part of the pattern depends on the light (e.g. infrared),
   they will fit less well in other light. Re-measure with `scripts/flat_field_run.sh`
   (best on an evenly lit target, which would also allow a brightness table).
-- Chromatic aberration from the telescope's own objective (coloured halos round bright
+- Chromatic aberration from the telescope's own objective (colored halos round bright
   stars, if it is an achromat) is separate and untouched by either setting.

@@ -20,7 +20,7 @@ Details:
         to the firmware cap, no soft limits (user's choice for this supervised tool).
         It also runs scripted gotos (`goto(az, alt)`): inside a ±10° travel window
         around where the page last steered, held by firmware soft limits too, and
-        cancelled by any manual command. And scripted constant rates (`track_*`) in
+        canceled by any manual command. And scripted constant rates (`track_*`) in
         the same window, which manual nudges override and Stop ends.
       - `goto`: `run_goto`, the backlash-consistent goto behind it. It slews to a
         pre-point, then always finishes each axis moving in + (the approach

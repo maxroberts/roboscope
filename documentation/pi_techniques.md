@@ -86,7 +86,7 @@ range" [3], so the camera Zero can't report low voltage itself.
 
 ```sh
 vcgencmd get_throttled                                    # flags, as above
-journalctl -k | grep -E "Undervoltage|Voltage normalised" # each event, with times
+journalctl -k | grep -E "Undervoltage|Voltage normalized" # each event, with times
 vcgencmd measure_clock arm      # CPU clock in Hz: 600 MHz under load = being held back
 vcgencmd measure_temp           # rules out heat as the reason for a slowdown
 ```

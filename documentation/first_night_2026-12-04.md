@@ -5,8 +5,8 @@ The first night roboscope's own software pointed at and tracked real targets: Sa
 collects what was tried, what was measured, what it means, and what to do next. It was
 a **windy night**, which matters for every noise and tracking figure below.
 
-Figures and the numbers quoted with them come from `scripts/analyse_first_night.py`,
-which reads the raw logs (listed in §7). The follow-on tests for the drive behaviour in
+Figures and the numbers quoted with them come from `scripts/analyze_first_night.py`,
+which reads the raw logs (listed in §7). The follow-on tests for the drive behavior in
 §4.1 are in [test_plan_drive_lag.md](test_plan_drive_lag.md).
 
 ## Summary
@@ -32,7 +32,7 @@ which reads the raw logs (listed in §7). The follow-on tests for the drive beha
   motion had arrived**. Across longer intervals the tube appears to catch up. The
   suspected cause is springiness (wind-up) in the drive plus stiction. The IMU used to
   see this is **not calibrated**, but the camera independently points the same way.
-  This is why the camera calibrations didn't repeat and centring took several rounds.
+  This is why the camera calibrations didn't repeat and centering took several rounds.
 - **Camera:** at prime focus, **0.457″/px** (effective focal length ~632 mm). Saturn
   tracks well at **50 ms × gain 4–8**; the response is linear up to saturation at
   exposure × gain ≈ 1,200 ms; gain 16 adds noise without signal.
@@ -47,14 +47,14 @@ camera at prime focus on the 102 mm f/6.5 refractor; home Wi-Fi; windy. Times ar
 | afternoon | Built camera calibration and closed-loop tracking (`mount/guide.py`); outdoor LED tests (mount battery at ~10 V; §4.4) |
 | ~20:30 | Saturn found by hand in the camera (no finder, no eyepiece) |
 | 20:36 | First calibration and first closed-loop tracking of Saturn |
-| 20:44 | Second calibration (Saturn centred); altitude up/down test |
+| 20:44 | Second calibration (Saturn centered); altitude up/down test |
 | 21:00–21:14 | Scripted data session: closed-loop baseline (P1), stationary drift (P2), third calibration (P3), open loop on calibrated rates (P4) and on learned rates (P5), single-axis response legs (P6); ended early when Saturn left the field |
 | 21:14–21:20 | Saturn re-found twice by dead reckoning plus a spiral; tracking restarted |
 | 21:20 | Firmware watchdog stopped tracking during the first exposure scan (§3.6) |
 | 21:23–21:27 | Exposure and gain scan, 48 settings, Saturn held by tracking |
 | 21:49 | Open loop at the rates closed loop had achieved |
 | ~22:00 | Site entered; sky-model features built and deployed; counts per degree changed (§5) |
-| 22:06–22:21 | Re-acquire after hub restarts (two successes); centring |
+| 22:06–22:21 | Re-acquire after hub restarts (two successes); centering |
 | 22:16 | Open loop on the sky model for 5 minutes |
 | 22:22–22:38 | Closed loop with sky-model feed-forward; rate log every minute |
 | 22:41–22:48 | Betelgeuse: slew and search behind a roof; Sirius: slew and 1.5° search, not found |
@@ -69,7 +69,7 @@ Tracking panel, and tested in simulation (`tests/test_mount_guide.py`):
   motion, giving plate scale, roll and the rates that cancel the drift; with gear-slack
   take-up before each run.
 - **Closed-loop tracking**: a PI loop on the image error, each axis driven in one
-  direction only (the user's choice, to keep backlash out); manual nudges re-centre it.
+  direction only (the user's choice, to keep backlash out); manual nudges re-center it.
 - **Open loop** on the calibration's rates, and later on the **sky model's** rates.
 - **Spiral search**, with an automatic stop on a bright detection.
 - **Lock, re-acquire and find**: a lock records encoder and sky positions; the target's
@@ -97,7 +97,7 @@ an effective focal length of about 632 mm. The field is about 0.33° × 0.25°. 
 - **Extended objects:** the out-of-focus LED (afternoon) was wider than the finder's
   fixed ±12 px window, so its centroid snapped to the 8 px block grid in ~30 px jumps
   and under-reported motion several-fold. The window now grows while the object is
-  clipped and re-centres until stable. Saturn's disc and rings (~45″, ~100 px) needed
+  clipped and re-centers until stable. Saturn's disc and rings (~45″, ~100 px) needed
   the same fix.
 - **Centroid noise:** with the motors stopped, Saturn's centroid scatters **3.1 px (x)
   and 2.6 px (y) RMS** around its straight-line drift (50 ms, gain 5). On this windy
@@ -185,7 +185,7 @@ loop held Saturn at 21:01–21:04 (§4.3).
   2 s for a reply, so a single lost reply produces this stop. These timeouts aren't
   logged. No under-voltage at the time.
 - **Status crash:** the sky model returned numpy booleans and `/api/guide` failed to
-  serialise them. Fixed on the night.
+  serialize them. Fixed on the night.
 - **Brightness check:** re-acquire compared raw flux against the lock's flux, which
   broke when the camera settings reset. Fixed on the night: it now compares flux per
   exposure × gain.
@@ -217,7 +217,7 @@ loop held Saturn at 21:01–21:04 (§4.3).
 | Target | Started from | Result |
 |---|---|---|
 | Saturn (21:17) | last fix, encoder motion and measured drift (computed by hand) | found straight after the goto |
-| Saturn (21:18) | in view, being centred | lost by my altitude sign error while centring; recovered by driving altitude down while watching |
+| Saturn (21:18) | in view, being centered | lost by my altitude sign error while centering; recovered by driving altitude down while watching |
 | Saturn (21:22) | last fix + drift, after the 21:20 watchdog stop | found by the spiral after the goto |
 | Saturn (22:07) | lock + sky model after a hub restart | **not found**: camera settings reset, so the brightness check rejected Saturn (fixed) |
 | Saturn (22:10) | same, settings restored; lock 279 s old | found by the spiral (leg 3, ~13 s), at (2086, 1929) |
@@ -296,7 +296,7 @@ clutch tension may set how big it is.
   calibrating (T0.2) before its angle scale is trusted to better than several percent.
 - **The camera points the same way, without the IMU.** The calibrations' image motion
   per encoder degree came out 40–85% below what the measured plate scale predicts
-  (§3.5). Re-centring nudges moved Saturn a third as far as expected (§4.2).
+  (§3.5). Re-centering nudges moved Saturn a third as far as expected (§4.2).
 
 **Not established:** whether motion is permanently lost or only delayed, how it depends
 on speed, load and the lock, and whether azimuth behaves the same way. The tests in
@@ -306,7 +306,7 @@ by checking the instruments themselves.
 ### 4.2 Azimuth, and the afternoon LED test
 
 - **The IMU can't see azimuth**, but the camera evidence is similar to altitude:
-  re-centring nudges of 0.24°, 0.17° and 0.11° against the tracking direction moved
+  re-centering nudges of 0.24°, 0.17° and 0.11° against the tracking direction moved
   Saturn 350, 330 and 320 px instead of about 1,040, 740 and 460.
 - **In the afternoon LED test** (mount battery at ~10 V), azimuth − legs moved the image
   ~90 px and then stalled, and + legs showed a 0.45° dead zone. Altitude legs started
@@ -460,7 +460,7 @@ testing on the sky):
    and rates come from the plate scale and the sky). The "last move must be +" check is
    gone.
 10. **Re-acquire and find:** done. A lock is stale after 5° of encoder travel or 30 min
-    (travel recorded across restarts), and a stale lock gets the wider search. Centring
+    (travel recorded across restarts), and a stale lock gets the wider search. Centering
     on the target rather than the lock's pixel was done on the night.
 11. **Hub polling:** done. POS waits at most 0.4 s, and failures are logged.
 12. **Closed loop:** the integral limit is raised from 0.005 to 0.015°/s (absorbs a 3×
@@ -503,7 +503,7 @@ Raw data (git-ignored, under `data/`; copied from the hub's `~/roboscope/data`):
 | `night_20261204_stream.mjpeg` | 30 minutes of the camera stream, from 21:08 |
 
 Regenerate the figures and `figures/first_night/summary.json` with
-`uv run python scripts/analyse_first_night.py` (it needs `data/site.json` for the sky
+`uv run python scripts/analyze_first_night.py` (it needs `data/site.json` for the sky
 model; the site itself appears nowhere in the outputs). Related notes:
 [hardware_findings.md](hardware_findings.md) (2026-12-04 entries) and
 [PLAN.md](PLAN.md).

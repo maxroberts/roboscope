@@ -7,7 +7,7 @@ Details:
     per locate. Optional gear slack per axis: the sky side follows the encoder only
     once the encoder is half the slack past it. It can hide the target, or change the drift after
     calibration (a rate error the closed loop must absorb). No backlash, coast or speed
-    regulation is modelled (SimulatedController has none; slack only in SimSky), so these tests check the
+    regulation is modeled (SimulatedController has none; slack only in SimSky), so these tests check the
     logic, not the hardware's accuracy. Runs in real time with short phases (~25 s).
 
     Checks:
@@ -29,7 +29,7 @@ Details:
         holds the target; closed loop uses it as feed-forward, records a lock, writes
         the rate log and the position record; re-acquire after slewing away finds the
         target and tracks it; a lock translates across an encoder re-zero; the
-        prediction for another target (one-target alignment) and the centring shift.
+        prediction for another target (one-target alignment) and the centering shift.
       - Engagement policy: nudges move the hold point and the loop follows without
         reversing; closed loop keeps a one-way axis at ≥ min_speed_frac of its base
         rate; open loop on the sky model never stops an axis and reverses once when the
@@ -584,7 +584,7 @@ def test_status_is_json_with_numpy_sky(tmp_path):
         g.stop(); jog.close()
 
 
-def test_predict_other_target_and_centre_offset():
+def test_predict_other_target_and_center_offset():
     g = Guide.__new__(Guide)
     g.mount = type("M", (), {"frame_id": "f"})()
     g.cal, g.scale = None, None                       # no image model: no pixel correction
@@ -593,7 +593,7 @@ def test_predict_other_target_and_centre_offset():
     g.sky = lambda name, t: {"saturn": (241.0, 34.5), "betelgeuse": (120.0, 48.0)}[name]
     assert g._predict("saturn", 0) == pytest.approx({"az": 11.0, "alt": 4.5})
     assert g._predict("betelgeuse", 0) == pytest.approx({"az": 10.0 - 120.0, "alt": 18.0})
-    # with an image model, a lock off-centre shifts the prediction to centre the target
+    # with an image model, a lock off-center shifts the prediction to center the target
     g.cal, g.scale = {"J": J_TRUE}, SCALE
     g.lock.update(x=1295.5 + 100.0, y=971.5)
     p = g._predict("saturn", 0)

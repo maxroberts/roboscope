@@ -12,7 +12,7 @@ Details:
         http://roboscope.local/). This is what roboscope and viewers use, so no viewer
         depends on the Zero's Wi-Fi or CPU for previews.
     Two views (`CameraSettings.view`; sources.py "Views"):
-      - **"fast"** (default): the Zero's hardware-encoded colour JPEGs (640×480, up to
+      - **"fast"** (default): the Zero's hardware-encoded color JPEGs (640×480, up to
         `fast_fps`, default 30), read by the hub from the Zero's `/stream` and passed
         through to viewers unchanged. No stretch or preview_size applies. A locate or
         raw download makes the Zero switch to raw frames briefly; the stream skips
@@ -25,7 +25,7 @@ Details:
     roboscope.mount.jog.MountJog (dead man's switch, speed cap; see there). The same
     object runs scripted gotos (/api/mount/goto, used by align.HubMount): backlash-
     consistent, inside a travel window around where the page last steered, and
-    cancelled by any manual command. `main()` also builds a
+    canceled by any manual command. `main()` also builds a
     roboscope.mount.guide.Guide on that mount and this server's `locate`
     (`self.guide`): camera-based calibration and tracking, /api/guide*, the page's
     Tracking panel. While calibration or tracking runs, the guide switches the view to
@@ -85,7 +85,7 @@ Details:
                                  carries X-Seq, X-Wall-Time (capture time, camera Pi's
                                  clock), X-Start-Ns, X-Exposure-Us, X-Gain
       GET  /snapshot.jpg         one preview JPEG of the latest frame
-      GET  /stream?type=octet    the same bytes labelled application/octet-stream (the
+      GET  /stream?type=octet    the same bytes labeled application/octet-stream (the
                                  page's fetch() reader uses it)
       POST /api/client_log       {"message", "agent"}: a browser error, written to this
                                  server's log (rate-limited per message)
@@ -112,7 +112,7 @@ Details:
                                  "events" (the page's Clear messages) → mount status
       GET  /api/guide            camera calibration and tracking status (only with
                                  --mount; roboscope.mount.guide.Guide.status)
-      POST /api/guide/calibrate  start a calibration on the centred target (~15 s,
+      POST /api/guide/calibrate  start a calibration on the centered target (~15 s,
                                  ~0.05° per axis in +); 409 if refused
       POST /api/guide/track      {"mode": "closed"|"open"|"sky", "target": optional
                                  body name}: start tracking (409 before a calibration,
@@ -171,7 +171,7 @@ Details:
     re-acquire on the first night.
     /api/locate returns {"found": bool, "x", "y" (full-sensor px), and the StarFix
     fields, "frame": {seq, exposure_us, gain, start_ns, wall_time, scale, sensor_w,
-    sensor_h}}. Coordinates are full-sensor pixel centres (x right,
+    sensor_h}}. Coordinates are full-sensor pixel centers (x right,
     y down, raw sensor orientation; no flips applied).
 
     Streaming follows depth_camera's MjpegServer (depth_camera.common.mjpeg, on its
@@ -953,7 +953,7 @@ def _make_handler(srv: CameraServer):
                     fast = srv.settings.view == "fast"
                     if fast and f.jpeg is None:
                         # A raw frame taken for a locate in the fast view: skip it rather
-                        # than render it (keeps the stream colour, spares the Zero's CPU).
+                        # than render it (keeps the stream color, spares the Zero's CPU).
                         seq = f.seq
                         continue
                     rate = srv.settings.fast_fps if fast else srv.settings.preview_fps

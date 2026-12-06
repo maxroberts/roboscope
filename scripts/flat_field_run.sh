@@ -1,5 +1,5 @@
 #!/bin/bash
-# Flat-field calibration of the camera's colour shading: capture (run from the Mac).
+# Flat-field calibration of the camera's color shading: capture (run from the Mac).
 #
 # MOVES THE MOUNT (small offsets) and stops the camera server on the Zero for a few
 # minutes (no live view meanwhile). For each offset in a 4x4 grid (az -0.3..+0.3 deg,

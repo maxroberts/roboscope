@@ -2,7 +2,7 @@
 
 Details:
     `Site` holds latitude (north +), longitude (east +), elevation and an optional name,
-    in degrees and metres. `Sky` (sky.py) uses it to turn catalog coordinates into
+    in degrees and meters. `Sky` (sky.py) uses it to turn catalog coordinates into
     local alt/az.
 
     `Site.from_zip` looks up a postal code with pgeocode (GeoNames data). It needs

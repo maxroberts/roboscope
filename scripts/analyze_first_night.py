@@ -26,7 +26,7 @@ Details:
     (0.457″/px measured from Saturn's drift).
 
 Usage:
-    uv run python scripts/analyse_first_night.py
+    uv run python scripts/analyze_first_night.py
 """
 
 import csv
@@ -143,7 +143,7 @@ def fig_closed_loop():
         ax.plot((run["t"] - t0) / 60, run[k], color=BLUE, lw=1.2)
         ax.set_ylabel(f"error {lab} (px)")
         ax.set_ylim(-40, 40)
-        ax.text(0.995, 0.92, f"rms {run[k][hold].std():.1f} px; grey band ±{s:.1f} px = centroid noise "
+        ax.text(0.995, 0.92, f"rms {run[k][hold].std():.1f} px; gray band ±{s:.1f} px = centroid noise "
                 f"with motors stopped", transform=ax.transAxes, ha="right", va="top", color=TEXT2, fontsize=8.5)
     axs[1].set_xlabel("minutes since tracking started (20:55:34)")
     axs[0].set_title("Closed-loop tracking of Saturn: image error (1 px = 0.457″)", loc="left")

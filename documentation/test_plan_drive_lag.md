@@ -83,7 +83,7 @@ timing, not drive lag. (The first night's 1-s data hinted that the tube lags the
 encoder by about 0.5–1 s; see the results below.)
 
 **T0.5 Timing budget.** How old each timestamp's data is, stream by stream, and how
-well the two Pis' clocks agree over time. Today (2026-12-06) the only synchronisation is
+well the two Pis' clocks agree over time. Today (2026-12-06) the only synchronization is
 network time:
 - **The 3B+** runs chrony, disciplined by internet servers.
 - **The Zero** runs systemd-timesyncd against the 3B+ over USB, polling every 32 s to
@@ -204,7 +204,7 @@ against it; then start open loop at the target's rates. Measure the image drift 
 first 60 s (camera) and the tube's start-up delay (IMU, altitude). Prediction: (a)
 starts tracking at once; (b) lags by the wind-up plus backlash.
 
-**T7b. Nudges that move the hold point.** While closed loop holds a target, re-centre
+**T7b. Nudges that move the hold point.** While closed loop holds a target, re-center
 by (a) driving the motor (today's pad) and (b) moving the loop's hold point, so the loop
 only speeds up or slows down. Compare the error transients, the time to settle, and
 (IMU) the tube's lag. (The hold-point nudge was built on 2026-12-06: the pad uses it while closed loop holds.)
@@ -275,7 +275,7 @@ and bumps. Success: the fused estimate catches errors ≥ 0.1° that the encoder
 
 ## Analysis and outputs
 
-- **One script** (`scripts/analyse_drive_lag.py`, to write) produces, per test, a figure
+- **One script** (`scripts/analyze_drive_lag.py`, to write) produces, per test, a figure
   of tube position against encoder position over time, and a table of the quantities
   above.
 - **Record:** conclusions go in `hardware_findings.md`; any new constants (wind-up,
@@ -292,7 +292,7 @@ and bumps. Success: the fused estimate catches errors ≥ 0.1° that the encoder
 ### T0.1 (preliminary), 2026-12-06
 
 Tube and electronics off the mount, resting still on a table; 10 minutes at 20 Hz
-(`data/imu_static_20261206_060325.jsonl`, analysed by `scripts/imu_static_check.py`).
+(`data/imu_static_20261206_060325.jsonl`, analyzed by `scripts/imu_static_check.py`).
 
 ![IMU at rest: tilt noise and Allan deviation](figures/test_drive_lag/imu_static_20261206_060325.png)
 

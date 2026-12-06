@@ -12,7 +12,7 @@ done. Report: [documentation/first_night_2026-12-04.md](documentation/first_nigh
     handbox), with regulated speed up to 3.9°/s, encoder positions and firmware safety
     limits.
   - Camera: at prime focus, 0.457″/px (measured from Saturn's drift). The Zero
-    captures; the host Pi (3B+) serves a 30 fps colour live view, raw frames and
+    captures; the host Pi (3B+) serves a 30 fps color live view, raw frames and
     centroids.
   - Telescope interface: steering, gotos, the Tracking panel and OS upgrades.
   - On the sky (Saturn, Sirius): closed-loop tracking to ~6 px RMS (~2.7″, a windy
@@ -37,7 +37,7 @@ done. Report: [documentation/first_night_2026-12-04.md](documentation/first_nigh
 - **Hardware and instruments** (daytime, with the user at the scope)
   - Calibrate the tube IMU (six orientations) and validate its angles: test T0 in the
     test plan. Then the magnetometer (M1).
-  - Characterise the motor-to-tube lag: step response, speed, reversals, load (lock,
+  - Characterize the motor-to-tube lag: step response, speed, reversals, load (lock,
     balance, altitude), azimuth, supply voltage (T1–T6).
   - Engagement policy tests (T7a–d), now that the software is built.
   - Timing: measure the timestamp budget (T0.5); run chrony on the Zero; later a GPS
@@ -118,7 +118,7 @@ laptop or phone on the same network as the 3B+: home Wi-Fi (also http://192.168.
 or the phone hotspot (also http://172.20.10.14/). Phones get the phone layout `/m`
 ("full page" switches back); the tube IMU's plots are at `/imu`. The Mount panel steers
 the telescope: hold ▲▼◀▶ (or the arrow keys) to move, release to stop. The Tracking
-panel holds a target in view: centre it, Calibrate (~15–30 s, each axis moves ~0.05°),
+panel holds a target in view: center it, Calibrate (~15–30 s, each axis moves ~0.05°),
 then Track; while it holds, the pad moves the hold point instead of the motor; ■ stops.
 With the site in `data/site.json` on the hub it also tracks open loop on the sky
 model, re-acquires the last locked target, finds another by name (after you steer
@@ -284,9 +284,9 @@ steered, and the page's Stop cancels them.
   - One server (`server.py`, HTTP API: `/api/locate`, `/api/settings`,
     `/api/frame.npy`, `/api/raw`, …, plus an MJPEG browser UI) runs in two roles:
     - **On the camera Zero** (`--source pi`): owns the camera (picamera2, manual
-      exposure/gain). Default **fast view**: colour 640×480 JPEGs from the camera's
-      hardware encoder, up to 30 fps, on `/stream`, with the sensor's fixed colour shading
-      (green centre, magenta edges) corrected by tables measured through the telescope
+      exposure/gain). Default **fast view**: color 640×480 JPEGs from the camera's
+      hardware encoder, up to 30 fps, on `/stream`, with the sensor's fixed color shading
+      (green center, magenta edges) corrected by tables measured through the telescope
       (`scripts/flat_field_run.sh` + `flat_field_fit.py`; "flat" and "stock" selectable
       on the page). **Raw view** (and on demand for
       locate): raw 10-bit Bayer, 2×2-summed linear frames on `/api/raw`. Its systemd unit filters traffic, so only the Zero itself and the
@@ -347,11 +347,11 @@ steered, and the page's Stop cancels them.
   kept for diagnostics.
 - `scripts/flat_field_run.sh` (moves the mount slightly; with `flat_field_move.py` on
   the 3B+ and `flat_field_capture.py` on the Zero) and `scripts/flat_field_fit.py`:
-  measure the camera's fixed colour shading and write the fast view's correction
+  measure the camera's fixed color shading and write the fast view's correction
   tables (`src/roboscope/camera/lens_shading_ng102.json`).
 - `scripts/camera_gain_probe.py`: runs on the camera Zero (server stopped); dark frames
-  per gain show the sensor's gain is analogue only up to ~12× (digital above).
-- `scripts/analyse_first_night.py`: the figures and numbers of
+  per gain show the sensor's gain is analog only up to ~12× (digital above).
+- `scripts/analyze_first_night.py`: the figures and numbers of
   [first_night_2026-12-04.md](documentation/first_night_2026-12-04.md) from the night's
   raw logs (matplotlib, a dev dependency).
 - `scripts/make_night_video.py`: a timelapse of the first night's recorded camera stream

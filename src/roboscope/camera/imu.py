@@ -34,7 +34,7 @@ Details:
         depend on its scale. The magnetometer only updates at 6.25 Hz, so at the
         sampling rate it shows steps.
       - Version check: a MinIMU-9 v2 (LSM303DLHC at 0x19/0x1E, L3GD20 WHO_AM_I 0xD4)
-        is recognised and refused with a clear error, since its registers differ.
+        is recognized and refused with a clear error, since its registers differ.
       - `SyntheticImu`: a fake for the tests and `--source synthetic` (a slow wobble
         around a 30° board tilt, plus noise).
       - `ImuSampler`: a thread reading the IMU at `rate_hz` (default 20) into a ring

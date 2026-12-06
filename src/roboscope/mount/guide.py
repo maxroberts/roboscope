@@ -16,9 +16,9 @@ Details:
     ±`sky_rate_dt_s`), and the image model is `_model_J`: the measured plate scale
     (`cameras.narrow.scale_arcsec_px`, 0.457″/px) with the calibration's image
     *directions* and cos(altitude) for azimuth. Encoder degrees are taken as sky degrees
-    (counts/° from config/hardware_calibration.json); the base's tilt is not modelled.
+    (counts/° from config/hardware_calibration.json); the base's tilt is not modeled.
 
-    **Calibration** (`calibrate`, ~15–30 s, target roughly centred). Since 2026-12-04 its
+    **Calibration** (`calibrate`, ~15–30 s, target roughly centered). Since 2026-12-04 its
     job is the image **directions** (roll, parity); with a sky model, its magnitudes
     and rates aren't used (they came out wrong on the sky: short moves from rest lose
     or delay motion, report §3.5, §4.1). Steps:
@@ -62,9 +62,9 @@ Details:
     (position.json, each second) keeps the encoder position and the travel since the
     lock, so a lock survives a hub restart (the Uno reset re-zeroes the encoders where
     the mount stopped). `reacquire(target=None)`:
-      1. predict (`_predict`) the encoder position that centres the target now: the
+      1. predict (`_predict`) the encoder position that centers the target now: the
          lock + the sky's motion from the lock's target then to this target now (a
-         one-target offset) + the move from the lock's pixel to the centre;
+         one-target offset) + the move from the lock's pixel to the center;
       2. goto there, finishing each axis in the target's tracking direction;
       3. if it isn't in view, spiral in sky coordinates with automatic detection (at
          least `reacq_flux_frac`, or `find_flux_frac` for another target, of the
@@ -189,7 +189,7 @@ def _inv2(m: list[list[float]]) -> list[list[float]]:
 def calibration_summary(J: list[list[float]], drift: list[float]) -> dict:
     """Derived quantities from J (px per mount °; columns az, alt) and drift (px/s).
 
-    Returns rates (mount °/s per axis cancelling the drift), plate scale, roll,
+    Returns rates (mount °/s per axis canceling the drift), plate scale, roll,
     parity, axis angle, and the altitude and declination estimates (module notes).
     """
     Ji = _inv2(J)
@@ -540,7 +540,7 @@ class Guide:
             if time.monotonic() < t0 + skip:
                 continue
             if fx is None:
-                raise GuideError(f"lost the target during {name}: re-centre it and "
+                raise GuideError(f"lost the target during {name}: re-center it and "
                                  "calibrate again (check focus, exposure and gain)")
             fixes.append(fx)
             pos = self.mount.pos
@@ -552,7 +552,7 @@ class Guide:
         if len(fixes) < self.p.min_points:
             raise GuideError(f"only {len(fixes)} fixes during {name} (need "
                              f"{self.p.min_points}); is the target near the edge, or "
-                             "locate slow? Re-centre and try again")
+                             "locate slow? Re-center and try again")
         ts = [f["t"] for f in fixes]
         vx, _ = _fit_line(ts, [f["x"] for f in fixes])
         vy, _ = _fit_line(ts, [f["y"] for f in fixes])
@@ -571,7 +571,7 @@ class Guide:
         p = self.p
         self._phase("finding the target")
         if self._fix() is None:
-            raise GuideError("no target found: centre it, check focus, exposure and gain")
+            raise GuideError("no target found: center it, check focus, exposure and gain")
         self.mount.track_start("calibration")
         self._partial = {}
         drift = self._measure("drift", {a: 0.0 for a in AXES}, p.drift_s, 0.3)
@@ -603,7 +603,7 @@ class Guide:
         lo, hi = p.axis_angle_range
         if not lo <= summary["axis_angle_deg"] <= hi:
             raise GuideError(f"the axes move the image {summary['axis_angle_deg']:.0f}° apart "
-                             f"(expected {lo:g}–{hi:g}°): calibration rejected; re-centre and "
+                             f"(expected {lo:g}–{hi:g}°): calibration rejected; re-center and "
                              "try again")
         self.cal = {"time": time.time(), "J": J, "drift_px_s": d, **summary,
                     "slack_deg": {a: takeups[a]["slack_deg"] for a in AXES},
@@ -789,7 +789,7 @@ class Guide:
             time.sleep(1.0)
 
     def lock_stale(self) -> bool:
-        """True if the lock is old (stale_age_s) or the mount has travelled far since it
+        """True if the lock is old (stale_age_s) or the mount has traveled far since it
         (stale_path_deg of encoder travel). Re-acquire then searches wider: lost or
         lagging motion during long moves makes encoder dead reckoning less trustworthy
         (first-night report §3.8, §4.1)."""
@@ -876,10 +876,10 @@ class Guide:
         return ref is None or (fx.get("flux") or 0) >= frac * ref
 
     def _predict(self, target: str, t_wall: float) -> dict:
-        """Encoder degrees that put `target` at the field's centre at `t_wall`: the lock
+        """Encoder degrees that put `target` at the field's center at `t_wall`: the lock
         (in the current encoder zero) + the sky's motion from the lock's target then to
         `target` now (a one-target alignment: offset = encoder − sky, assumed constant
-        across the sky) + the move from the lock's pixel to the centre (image model)."""
+        across the sky) + the move from the lock's pixel to the center (image model)."""
         lk = self.lock
         base = self._lock_in_frame()
         (az0, al0), (az1, al1) = lk["sky"], self.sky(target, t_wall)
@@ -1070,7 +1070,7 @@ class Guide:
                         Ji = _inv2(self._J_now)
                 base = {a: r[a] + integ[a] for a in AXES}
                 if self.mount.manual_active() or self.mount.manual_since() < p.retarget_after_s:
-                    retarget = True                  # a nudge: re-centre on release
+                    retarget = True                  # a nudge: re-center on release
                     self.mount.track_rates(base)
                     self._phase("manual nudge")
                     continue

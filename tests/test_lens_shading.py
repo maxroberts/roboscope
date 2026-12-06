@@ -1,15 +1,15 @@
 """Tests for the fast view's lens-shading choice (sources.flatten_lens_shading, PicameraSource).
 
 Details:
-    - `flatten_lens_shading` on a small tuning dict shaped like ov5647.json's: colour
+    - `flatten_lens_shading` on a small tuning dict shaped like ov5647.json's: color
       tables become their own mean, the luminance table 1.0, adaptive correction off,
       other algorithms and the input untouched; a tuning without rpi.alsc is refused.
     - with a `shape`: each table becomes its mean times the shape's factors, and the
-      AWB ct_curve's r and b are multiplied by the centre boost libcamera's per-channel
-      min-normalisation will give (centre / min); a shape whose length doesn't match a
+      AWB ct_curve's r and b are multiplied by the center boost libcamera's per-channel
+      min-normalization will give (center / min); a shape whose length doesn't match a
       table is refused; flat leaves the AWB curve alone;
-    - the shipped measured tables (lens_shading_ng102.json): 16x12 factors per colour,
-      positive, at most ~1 (1 at the frame centre), matching the real ov5647.json table
+    - the shipped measured tables (lens_shading_ng102.json): 16x12 factors per color,
+      positive, at most ~1 (1 at the frame center), matching the real ov5647.json table
       size, and correcting the right way (red and blue gains lower at the edges);
     - `PicameraSource` against a fake `picamera2` module (no Pi needed): it opens with
       the stock tuning (to learn the model), reopens with the measured tables for the
@@ -48,7 +48,7 @@ def test_flatten_with_shape():
     shape = {"cr": [1.1, 0.9, 0.9, 1.1], "cb": [1.2, 0.8, 1.0, 1.0]}
     out = flatten_lens_shading(tuning, shape)
     alsc = out["algorithms"][0]["rpi.alsc"]
-    # Centre boost (small table: centre = mean): cr 1.0 / 0.9, cb 1.0 / 0.8.
+    # Center boost (small table: center = mean): cr 1.0 / 0.9, cb 1.0 / 0.8.
     assert out["algorithms"][1]["rpi.awb"]["ct_curve"] == pytest.approx(
         [3000, 0.9 / 0.9, 0.5 / 0.8, 6000, 0.6 / 0.9, 0.9 / 0.8], abs=1e-4)
     assert tuning["algorithms"][1]["rpi.awb"]["ct_curve"][1] == 0.9     # input unchanged
@@ -67,10 +67,10 @@ def test_measured_tables_file():
     for k in ("cr", "cb"):
         t = d[k]
         assert len(t) == 192 and min(t) > 0.5 and max(t) < 2.0
-        assert max(t) < 1.02                    # 1 at the frame centre, lower elsewhere
-        centre = (t[5 * 16 + 7] + t[5 * 16 + 8] + t[6 * 16 + 7] + t[6 * 16 + 8]) / 4
+        assert max(t) < 1.02                    # 1 at the frame center, lower elsewhere
+        center = (t[5 * 16 + 7] + t[5 * 16 + 8] + t[6 * 16 + 7] + t[6 * 16 + 8]) / 4
         corners = (t[0] + t[15] + t[11 * 16] + t[-1]) / 4
-        assert centre > corners                 # the raw data is redder/bluer at the edges
+        assert center > corners                 # the raw data is redder/bluer at the edges
 
 
 def test_flatten_lens_shading():

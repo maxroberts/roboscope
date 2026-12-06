@@ -11,7 +11,7 @@ Details:
       - settings validation and clamping;
       - the browser endpoints (page, the phone page /m, their shared /common.js, snapshot, MJPEG stream, whose parts carry
         X-Seq, X-Wall-Time and the other frame headers), in both views; the octet-
-        labelled stream the page reads; browser errors reaching the log (rate-limited)
+        labeled stream the page reads; browser errors reaching the log (rate-limited)
         and stream open/close logging;
       - the fast view: frames are JPEG-only, the stream passes them through, raw frames
         taken for a locate are skipped by the stream, /api/jpeg, and settings

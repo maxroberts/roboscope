@@ -5,12 +5,12 @@
  ],
  "date": "2026-12-03",
  "source": "data/flat_field_20261203",
- "method": "16 raw captures at mount offsets (flat_field_run.sh); per-capture R/G, B/G normalized by their medians, median across captures, degree-4 polynomial fit of log ratio, inverted at the ALSC cell centres, 1 at the frame centre (scripts/flat_field_fit.py)",
+ "method": "16 raw captures at mount offsets (flat_field_run.sh); per-capture R/G, B/G normalized by their medians, median across captures, degree-4 polynomial fit of log ratio, inverted at the ALSC cell centers, 1 at the frame center (scripts/flat_field_fit.py)",
  "fit_rms": {
   "cr": 0.0064,
   "cb": 0.005
  },
- "edge_over_centre": {
+ "edge_over_center": {
   "cr": 1.26,
   "cb": 1.134
  },

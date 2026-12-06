@@ -218,7 +218,7 @@ class CameraClient:
 
         Raises:
             CameraError: refused (outside the travel window: HTTP 400; not calibrated,
-                busy, ...: 409), or it ended "failed" or "cancelled", or didn't end
+                busy, ...: 409), or it ended "failed" or "canceled", or didn't end
                 within `timeout_s` (the mount is then stopped).
         """
         s = self._json("/api/mount/goto", {"az": az_deg, "alt": alt_deg})

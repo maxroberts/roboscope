@@ -71,7 +71,7 @@ experimental results are in `documentation/hardware_findings.md`.
   `hotspot-*` profiles alone (it pins only home Wi-Fi to 192.168.0.197).
 - `scripts/flat_field_run.sh [host_pi] [camera_host]` then `uv run python
   scripts/flat_field_fit.py data/flat_field_<date>`: re-measure the camera's fixed
-  colour shading (moves the mount up to ±0.3° az / ±0.2° alt through the hub, guarded
+  color shading (moves the mount up to ±0.3° az / ±0.2° alt through the hub, guarded
   to 0.5°; stops the Zero's camera server for a few minutes) and rewrite
   `src/roboscope/camera/lens_shading_ng102.json`; then redeploy the camera Pi.
 - `scripts/upgrade_pis.sh [host_pi] [camera_host]`: OS upgrade on both Pis (no password:
@@ -83,7 +83,7 @@ experimental results are in `documentation/hardware_findings.md`.
   http://172.20.10.14/), from a laptop or phone on the same network, no tunnel. Give
   the user that URL. No login (user's choice, 2026-12-04). Phones are sent to the
   phone layout /m (static/mobile.html); both pages share static/common.js, so change
-  shared behaviour (stream, steering safety, IMU, network) there. Its Network panel switches
+  shared behavior (stream, steering safety, IMU, network) there. Its Network panel switches
   the 3B+ between home Wi-Fi and the phone hotspot (`camera/network.py`, root helper
   `roboscope-wifi`; it returns to the previous network if the new one fails).
 - `scripts/camera_view_via_host.sh [--private] [--no-browser] [host_pi]`: the SSH route
@@ -100,7 +100,7 @@ experimental results are in `documentation/hardware_findings.md`.
   roboscopeCam.local` for the Zero's own server). Shared on the LAN and opened at the
   LAN URL by default, like camera_view_via_host.sh; `--private` = loopback only. Camera architecture: the Zero
   (`roboscope-camera` system service) serves the 3B+ only, over USB: by default a
-  hardware-encoded colour JPEG stream at 30 fps ("fast" view), and raw frames for
+  hardware-encoded color JPEG stream at 30 fps ("fast" view), and raw frames for
   locate or the "raw" view; the 3B+'s hub (`systemctl --user` service
   `roboscope-camera`) passes the stream through (or renders the raw view), locates
   and serves. With `--mount /dev/ttyACM0` (in its unit) the page's Mount panel

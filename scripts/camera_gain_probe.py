@@ -1,12 +1,12 @@
-"""Camera gain probe: is each gain analogue (in the sensor) or digital (a multiplier)?
+"""Camera gain probe: is each gain analog (in the sensor) or digital (a multiplier)?
 
 Summary:
     Runs ON THE CAMERA ZERO with the camera server stopped (it needs the camera to
     itself). Takes dark frames at a very short exposure for gains 1-63.9 and reports,
-    per pixel of one Bayer colour, the noise, the noise divided by the gain, and the
+    per pixel of one Bayer color, the noise, the noise divided by the gain, and the
     step between the values that occur. Moves nothing. Used 2026-11-29 to find that
-    analogue gain ends between 12 and 16 (config/hardware_calibration.json,
-    cameras.narrow.max_analogue_gain; hardware_findings.md).
+    analog gain ends between 12 and 16 (config/hardware_calibration.json,
+    cameras.narrow.max_analog_gain; hardware_findings.md).
 
 Details:
     Why per pixel: the hub's frames are 2x2 sums, which can hide a per-pixel step.
@@ -18,10 +18,10 @@ Details:
       - mean, min: the dark level (16 ADU at gain 1; falls and clips at 0 at high
         gain);
       - sigma: temporal noise, std of the two-frame difference / sqrt 2 after 5-sigma
-        clipping, in 10-bit ADU; sigma/g: the same referred to gain 1. Real analogue
+        clipping, in 10-bit ADU; sigma/g: the same referred to gain 1. Real analog
         gain makes it fall as g rises; it levels off where gain stops helping;
       - step / codes: the values with >= 20 pixels within 10 of the most common value,
-        and the gcd of their spacing. Step 1 = every code used (analogue); step N =
+        and the gcd of their spacing. Step 1 = every code used (analog); step N =
         only every Nth value occurs (digital gain by N). This is the decisive test.
         Unreliable where the dark level is clipped at 0 (48 and above here).
     Exposure 0.2 ms is ~1000x darker than a 200 ms preview, so dim ambient light

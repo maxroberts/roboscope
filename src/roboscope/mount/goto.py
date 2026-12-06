@@ -45,7 +45,7 @@ Details:
     `MotorController.stop_events`), stops an axis itself, or a move times out.
 
     Every motor command goes through `command(fn)`. `MountJog` passes one that holds
-    its lock and raises `GotoCancelled` once a manual command has cancelled the goto, so
+    its lock and raises `GotoCanceled` once a manual command has canceled the goto, so
     a jog or Stop from the page always wins. Position reads don't go through it.
 
     Tested with `SimulatedController` (tests/test_mount_goto.py). That simulator has no
@@ -70,8 +70,8 @@ log = logging.getLogger(__name__)
 MIN_MOVE_DEG = 0.0005            # below this an axis isn't moved (≈ 1.5 az counts)
 
 
-class GotoCancelled(Exception):
-    """A manual command (jog, stop, calibrate) cancelled the goto."""
+class GotoCanceled(Exception):
+    """A manual command (jog, stop, calibrate) canceled the goto."""
 
 
 @dataclass(frozen=True)
@@ -117,7 +117,7 @@ def run_goto(mc: MotorController, target: dict, p: GotoParams = GotoParams(),
         + direction).
 
     Raises:
-        GotoCancelled: from `command`, after a manual cancel. Nothing more is sent.
+        GotoCanceled: from `command`, after a manual cancel. Nothing more is sent.
         ControllerError: a firmware event other than a note, an axis stopped by the firmware, a timeout,
             or a refused command. The axes are stopped (best effort) first.
     """
@@ -146,7 +146,7 @@ def run_goto(mc: MotorController, target: dict, p: GotoParams = GotoParams(),
     except ControllerError:
         try:
             command(mc.stop)
-        except Exception:                      # cancelled meanwhile, or the port is gone
+        except Exception:                      # canceled meanwhile, or the port is gone
             pass
         raise
 

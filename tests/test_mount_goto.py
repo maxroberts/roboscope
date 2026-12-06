@@ -122,10 +122,10 @@ def test_jog_reanchors_and_cancels(jog):
     j.goto(2.0, 0.0)
     time.sleep(0.3)
     j.jog("alt", 1, 0.2)                                         # manual move wins
-    assert j.status()["goto"]["state"] in ("running", "cancelled")
+    assert j.status()["goto"]["state"] in ("running", "canceled")
     assert sim.cps["az"] == 0
     g = wait_goto(j)
-    assert g["state"] == "cancelled" and "jog" in g["message"]
+    assert g["state"] == "canceled" and "jog" in g["message"]
     assert j.anchor is None                                      # next goto re-anchors
     assert sim.lim["az"] == (-UNLIMITED_COUNTS, UNLIMITED_COUNTS)
     j.stop()
@@ -139,7 +139,7 @@ def test_stop_cancels_goto(jog):
     assert sim.cps == {"az": 0.0, "alt": 0.0}
     n = len(sim.sent)
     g = wait_goto(j)
-    assert g["state"] == "cancelled"
+    assert g["state"] == "canceled"
     time.sleep(0.2)
     assert not any(l.startswith("SPEED") for l in sim.sent[n:])  # nothing more sent
 
