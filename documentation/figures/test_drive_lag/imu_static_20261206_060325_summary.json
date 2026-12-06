@@ -1,0 +1,85 @@
+{
+ "capture": "imu_static_20261206_060325.jsonl",
+ "samples": 11976,
+ "duration_s": 610.3,
+ "rate_hz": 19.62,
+ "accel_noise_g_per_axis": [
+  0.00092,
+  0.00079,
+  0.00122
+ ],
+ "tilt_noise_deg_per_sample_rms": 0.0718,
+ "tilt_noise_deg_1s_means_rms": 0.0166,
+ "tilt_drift_deg_first_vs_last_30s": 0.0043,
+ "gravity_magnitude_g": {
+  "mean": 1.0798,
+  "std": 0.0011
+ },
+ "gyro_bias_dps": [
+  -1.506,
+  1.892,
+  -1.112
+ ],
+ "gyro_noise_dps": [
+  0.08,
+  0.093,
+  0.171
+ ],
+ "allan_tilt_deg": [
+  {
+   "tau_s": 0.05,
+   "adev_deg": 0.07132,
+   "n": 11976
+  },
+  {
+   "tau_s": 0.1,
+   "adev_deg": 0.051,
+   "n": 5988
+  },
+  {
+   "tau_s": 0.2,
+   "adev_deg": 0.03651,
+   "n": 2994
+  },
+  {
+   "tau_s": 0.5,
+   "adev_deg": 0.02243,
+   "n": 1197
+  },
+  {
+   "tau_s": 1,
+   "adev_deg": 0.01587,
+   "n": 598
+  },
+  {
+   "tau_s": 2,
+   "adev_deg": 0.01212,
+   "n": 307
+  },
+  {
+   "tau_s": 5,
+   "adev_deg": 0.00775,
+   "n": 122
+  },
+  {
+   "tau_s": 10,
+   "adev_deg": 0.00523,
+   "n": 61
+  },
+  {
+   "tau_s": 20,
+   "adev_deg": 0.00478,
+   "n": 30
+  },
+  {
+   "tau_s": 30,
+   "adev_deg": 0.00481,
+   "n": 20
+  },
+  {
+   "tau_s": 60,
+   "adev_deg": 0.0042,
+   "n": 10
+  }
+ ]
+}

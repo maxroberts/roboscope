@@ -1748,12 +1748,66 @@ Data: `data/backlash_20261204_162401.json` (run 1) and `_163855.json` (run 2), f
   change. The user then tightened the az lock further ("it was pretty tight") and
   rebalanced the tube. Not yet retested.
 - **Image scale doesn't match prime focus:** ~1,500 px per degree of altitude
-  (≈2.4″/px, a ~1.7°×1.3° field), against ~8,200 px/° expected for the bare sensor at
-  the 660 mm focus (0.44″/px, ~0.3° field). Open: is the camera's own lens fitted, or
-  is the optical setup different from what the docs assume? The guide measures the
-  scale itself, so tracking doesn't depend on the answer, but the docs' "~0.3° field"
-  may be wrong.
+  (≈2.4″/px), against ~7,900 px/° at prime focus. *Resolved that night:* the camera
+  is at prime focus (Saturn's drift gives 0.457″/px). The shortfall is the drive
+  delivering only part of each short move (the lag described in the night entry
+  below), possibly together with the LED being far out of focus.
 - Wi-Fi: the user saw lag and continued motion after release on the phone; this Mac
   had a clean link (4 ms, no loss). Separately, the uv-installed Python on this Mac
   got "No route to host" to the 3B+ while curl worked (macOS Local Network
   permission), so test scripts now run on the 3B+ against localhost.
+
+## 2026-12-04: first night on the sky (Saturn, Sirius)
+Full write-up, figures and data list:
+[first_night_2026-12-04.md](first_night_2026-12-04.md). In short:
+- **Plate scale 0.457″/px** (±0.006) from Saturn's drift with the motors stopped
+  (32.9 px/s at Saturn's declination, +0.80°): effective focal length ~632 mm.
+  Recorded in `config/hardware_calibration.json`.
+- **Closed-loop tracking:** 5.9 px RMS (2.7″) over 9 minutes on a windy night, against a
+  centroid noise floor of ~3 px with the motors stopped.
+- **Open loop:**
+  - calibration rates lost Saturn in ~10 s;
+  - measured closed-loop rates drifted 1.2 px/s;
+  - sky-model rates drifted 2.5 px/s (1.1″/s) over 5 minutes.
+- **Lag between motor and tube:**
+  - continuous slow tracking: the tube (IMU) follows the altitude encoder within a few
+    percent;
+  - during and just after short moves: ~40% (median) of the encoder's motion;
+  - across long intervals: it seems to catch up.
+
+  Suspected: wind-up plus stiction. It also spoiled the camera calibrations' scale and
+  rates. Not yet established as lost rather than delayed motion.
+- **Encoders against the sky:**
+  - azimuth shows periodic error (rate ±6%, ~13 min, about ±0.03° of pointing);
+  - altitude's ratio drifts with position (0.96 → 1.04), pointing to a base tilt rather
+    than a scale error. The night's change of counts per degree was reverted on
+    2026-12-06.
+- **Robustness:** one firmware watchdog stop (a lost POS reply against a 2 s wait);
+  camera settings reset on hub restarts (both fixed in software 2026-12-06).
+- **Exposure scan (Saturn):** linear to saturation at exposure × gain ≈ 1,200 ms;
+  50 ms × gain 4–8 recommended for planets; gain 16 adds noise only.
+
+## 2026-12-06: IMU at rest; clock offsets between the Pis
+Tube and electronics off the mount, still on a table; 10 minutes at 20 Hz
+(`data/imu_static_20261206_060325.jsonl`, `scripts/imu_static_check.py`). Details in
+[test_plan_drive_lag.md](test_plan_drive_lag.md), *Results so far*.
+- **Accelerometer:**
+  - noise 0.8–1.2 mg per axis;
+  - tilt noise 0.017° for 1-s means; Allan deviation 0.005° at 10 s, flat to 60 s;
+  - drift 0.004° in 10 min;
+  - **|a| = 1.080 g: 8% high, so it needs the six-orientation calibration (T0.2).**
+- **Gyro:** biases −1.5, +1.9, −1.1 °/s; noise 0.08–0.17 °/s. Useful only for fast
+  moves.
+- **Magnetometer:**
+  - heading noise 0.27° (1-s means), 0.07° (10 s), 0.04–0.05° (60 s); drift −0.11° in
+    10 min;
+  - the horizontal field reads 27% of the total (expected ~52% here): uncalibrated
+    and/or nearby metal (M1).
+- **Clocks:**
+  - the Zero's timesyncd reports −1.0 ms to the 3B+ (synced to NTP within 0.5 ms);
+  - an independent bound from IMU timestamps: the Zero is at most ~41 ms behind;
+  - on 2026-12-04, camera frame times (Zero) against the 3B+'s arrival times gave a
+    median latency of 0.116 s, so the clocks agreed within ~0.1 s.
+
+  Clock offsets can't explain the short-move lag. A direct SSH comparison is useless:
+  SSH and Python start-up on the Zero take ~3 s per round trip.

@@ -107,10 +107,14 @@ experimental results are in `documentation/hardware_findings.md`.
   steers the mount (`roboscope.mount.jog`) and the hub runs scripted gotos
   (POST /api/mount/goto, `mount/goto.py`; `align.HubMount` for alignment), kept
   within ±10° (mount.test_motion_limit_deg) of where the page last steered, with
-  firmware limits. Its Tracking panel (`mount/guide.py`, /api/guide*) calibrates on
-  a centred target and tracks it (open loop or on the camera), one direction per
-  axis, through MountJog's scripted rates in the same window; calibrations and
-  tracking logs go to data/guide/ on the Pi (not synced by deploys). The tube IMU (MinIMU-9 v3 on the Zero's I2C, `camera/imu.py`) is
+  firmware limits. Its Tracking panel (`mount/guide.py`, /api/guide*): calibration
+  (mainly the camera's image directions now), closed-loop tracking with sky-model
+  feed-forward (one direction per axis, never stopped; pad nudges move the hold
+  point), open loop on the sky model, re-acquire/find from a lock, and spiral search
+  (in sky coordinates with a target). The sky model needs `data/site.json` on the hub
+  (git-ignored; never put the site in tracked files). Logs, locks and calibrations go
+  to data/guide/ on the Pi (not synced by deploys). Camera settings persist in
+  ~/.local/state/roboscope/camera_settings.json on each Pi. The tube IMU (MinIMU-9 v3 on the Zero's I2C, `camera/imu.py`) is
   sampled by the Zero's server, forwarded by the hub, and plotted at `/imu`. The hub then holds the Uno's port, so
   `systemctl --user stop roboscope-camera` on the 3B+ before scripts that open the Uno
   (mc_bench_test.py etc.). For that supervised tool only, the user lifted the soft
@@ -139,10 +143,19 @@ experimental results are in `documentation/hardware_findings.md`.
   `roboscope.calibration`), each with sigma/date/method. Record new calibration
   measurements there (and the experiment in hardware_findings.md). Don't hard-code
   them elsewhere.
+- Measured so far on the sky (2026-12-04): plate scale 0.457″/px. Counts per degree
+  stay at the 2026-11-24 readings (3,085 / 4,230): encoder-vs-sky rate ratios are
+  confounded by base tilt and periodic error, so only a pointing-model fit refines
+  them. The tube IMU is uncalibrated (|a| reads 1.08 g); don't trust its angles to
+  better than several percent until test T0.2.
+- First-night report: documentation/first_night_2026-12-04.md. Follow-on tests
+  (drive lag, timing, magnetometer azimuth, engagement): documentation/
+  test_plan_drive_lag.md. Alignment proposal: documentation/alignment_design.md.
 
 ## Conventions
 - Don't put the user's own location (ZIP, coordinates) in code, tests or docs; use
-  generic sites.
+  generic sites. The real site lives only in `data/site.json` (git-ignored), here and
+  on the hub.
 - Angles in degrees, RA in hours, longitude east-positive, UTC offset ISO sign. Meade's
   opposite conventions are converted only in `mount/protocol.py`.
 - When hardware behavior differs from the simulator, update `mount/sim.py` so the

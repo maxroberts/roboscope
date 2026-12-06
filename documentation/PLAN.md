@@ -313,6 +313,23 @@ Since 2026-11-30, mostly hardware robustness and running the telescope away from
   for the daytime test's first half. Backlash stays unmeasured: tracking drives each
   axis in one direction only (the user's choice).
 
+## Progress note (2026-12-06)
+- **First night on the sky (2026-12-04): done.** Saturn and Sirius; full write-up in
+  [first_night_2026-12-04.md](first_night_2026-12-04.md). Stage 2's "pure
+  observation" was overtaken: closed-loop tracking (~6 px RMS), open loop on the sky
+  model (~1.1″/s), and re-acquire/find from a lock all worked on the sky. Plate scale
+  0.457″/px.
+- **The main open hardware question is lag between the motors and the tube** in short
+  moves (wind-up and stiction suspected). Follow-on tests, starting with calibrating
+  the IMU: [test_plan_drive_lag.md](test_plan_drive_lag.md) (also timing, the
+  engagement policy and azimuth from the magnetometer).
+- **Software since** (simulation-tested, to test on the sky): engagement policy,
+  spiral in sky coordinates, stale locks, persistent camera settings, a shorter mount
+  poll timeout, counts per degree restored to 3,085 / 4,230.
+- **Next, in order:** the user's review of the report, the test plan and the
+  [alignment design](alignment_design.md); daytime drive tests (T0–T7); alignment on
+  the hardware (Stage 3's "goto → search → lock", with 2–3 stars).
+
 ## 6. Decisions and open questions
 
 Decided (2026-11-24):
@@ -375,7 +392,10 @@ Open:
    internet at all both Pis run on the 3B+'s saved time (consistent, but drifting
    from true time), and the Zero's clock can step once it syncs after boot (IMU
    timestamps). Option: an I2C RTC module on the 3B+ (e.g. a DS3231 board; check its
-   datasheet for whether it charges its coin cell before fitting a battery).
+   datasheet for whether it charges its coin cell before fitting a battery). Preferred
+   now (user, 2026-12-04): **the user's GPS module**, for site and time without the
+   network, and its pulse-per-second output as a chrony reference for both Pis
+   (timing budget: test plan T0.5).
 7. **TODO (when the hardware settles): take the camera Zero off Wi-Fi.** It only needs
    the 3B+ (USB link) for its work and its time. Its home Wi-Fi is still used for:
    OS updates (apt downloads over it), deploys (deploy_camera_pi.sh uses Wi-Fi because
@@ -390,6 +410,9 @@ Open:
    guidance: rechargeable lithium-manganese cell; no lithium-ion
    (https://www.raspberrypi.com/documentation/computers/raspberry-pi.html, "Real Time
    Clock (RTC)").
+8. **TODO (for fun, user 2026-12-04): a startup chime** in the spirit of the ETX
+   handset's, through a small speaker when the telescope boots. Our own tune, not a
+   copy of Meade's audio.
 
 ## References
 1. Meade, *StarNavigator NG Series Instruction Manual* (2016). Local:

@@ -5,33 +5,75 @@ AudioStar handbox is replaced by our own Arduino motor controller. The goal is t
 yourself, point at Saturn" to a centered, tracked target, using plate solving to correct
 the mount's backlash, slip and alignment errors.
 
-**Status (2026-11-30):** end of Stage 1, start of Stage 2.
+**Status (2026-12-06):** Stage 2 under way: the first night on the sky (2026-12-04) is
+done. Report: [documentation/first_night_2026-12-04.md](documentation/first_night_2026-12-04.md).
 - **Verified on hardware:**
   - Mount: both axes are driven by our own Arduino-based motor controller (no
     handbox), with regulated speed up to 3.9°/s, encoder positions and firmware safety
     limits.
-  - Camera: it is on the telescope at prime focus. The Zero captures; the host Pi (3B+)
-    serves a 30 fps colour live view, raw frames and star centroids, with colour
-    shading corrected through the scope.
-  - Telescope interface: it steers the mount and starts OS upgrades.
-  - Hub gotos (the mount adapter): backlash-consistent final approach; 2° moves in
-    5–7 s, ending within 0.0075° by the encoders; cancelled by Stop; ±10° window
-    (2026-11-30).
-- **Simulation only:**
-  - the sky model and star alignment (`HubMount` connects alignment to the hub's
-    gotos, but no session has run on the hardware yet);
-  - camera-based calibration and tracking (`mount/guide.py`, the page's Tracking
-    panel; built 2026-12-04 for the first night, on Saturn).
-- **Not done yet:** the camera hasn't seen a star. Backlash, slip, plate scale and the
-  pointing model's hardware terms are unmeasured.
-- **Next:**
-  1. a daytime test on distant scenery: plate scale, roll, and true backlash and
-     slip, from image shifts during gotos;
-  2. the IMU on the tube
-     ([documentation/hardware_plan_imu.md](documentation/hardware_plan_imu.md));
-  3. the first night on stars.
+  - Camera: at prime focus, 0.457″/px (measured from Saturn's drift). The Zero
+    captures; the host Pi (3B+) serves a 30 fps colour live view, raw frames and
+    centroids.
+  - Telescope interface: steering, gotos, the Tracking panel and OS upgrades.
+  - On the sky (Saturn, Sirius): closed-loop tracking to ~6 px RMS (~2.7″, a windy
+    night); open loop on the sky model's rates for 5 min at ~1.1″/s; re-finding a target
+    from a lock + the sky model by goto, spiral search and lock-on.
+- **Simulation only:** star alignment with the pointing model (`AlignmentSession`,
+  `HubMount`); one-target offsets were not enough over a 120° slew.
+- **Main open question:** the tube lags the motors in short moves (wind-up and stiction
+  suspected), which spoils short-move calibration and dead reckoning
+  ([test plan](documentation/test_plan_drive_lag.md)).
 
-See [documentation/PLAN.md](documentation/PLAN.md) (progress note of 2026-11-30) and
+**TODO (high level; details in the linked documents):**
+- **Reviews and decisions (the user)**
+  - The alignment design, [alignment_design.md](documentation/alignment_design.md):
+    above all whether alignment and goto slews may go beyond today's ±10° travel
+    window; also the number of stars, the first star's seed, and the hold time.
+  - The drive test plan, [test_plan_drive_lag.md](documentation/test_plan_drive_lag.md):
+    order and scope before the daytime tests start.
+  - The first-night report,
+    [first_night_2026-12-04.md](documentation/first_night_2026-12-04.md): its
+    conclusions, especially the motor-to-tube lag (§4.1) and the corrections (§5).
+- **Hardware and instruments** (daytime, with the user at the scope)
+  - Calibrate the tube IMU (six orientations) and validate its angles: test T0 in the
+    test plan. Then the magnetometer (M1).
+  - Characterise the motor-to-tube lag: step response, speed, reversals, load (lock,
+    balance, altitude), azimuth, supply voltage (T1–T6).
+  - Engagement policy tests (T7a–d), now that the software is built.
+  - Timing: measure the timestamp budget (T0.5); run chrony on the Zero; later a GPS
+    pulse-per-second (PPS) reference.
+  - Azimuth check from the magnetometer fused with encoder and gyro dead reckoning
+    (M0–M5).
+  - Balance the tube with its new load; decide on a deliberate altitude preload.
+  - Measure the azimuth drive's periodic error (±6% of the rate, ~13 min, seen on
+    Saturn).
+  - Retest battery power with the short cables ([PLAN.md](documentation/PLAN.md) §6,
+    item 5).
+  - Add a GPS module for site and time (with its PPS output for timing); it also covers
+    the real-time clock (§6, item 6).
+  - Take the camera Zero off Wi-Fi (§6, item 7).
+- **Software, built 2026-12-06 and tested in simulation; to test on the sky**
+  - Engagement policy: gotos end in the tracking direction; pad nudges move the
+    closed-loop hold point; closed loop never stops a one-way axis; open loop on the sky
+    model never stops an axis and reverses once at a sign change.
+  - Spiral search in sky coordinates (slower: 0.15°/s by default); stale locks (over 5°
+    of travel or 30 min) get a wider search.
+  - Calibration supplies the image directions; with the sky model, scale and rates come
+    from the measured plate scale and the sky. The "last move must be +" check is gone.
+  - Robustness: mount poll timeout 0.4 s (under the firmware's 1 s watchdog), logged
+    poll failures; camera settings survive hub restarts; a 3× larger integral limit.
+  - Counts per degree restored to 3,085 / 4,230.
+- **Software, still to do**
+  - Alignment on the hardware (after the design review).
+  - Firmware: timestamp each axis's encoder poll (timing, T0.5).
+  - One source of locates (scripts and the guide competed on 2026-12-04).
+- **On the sky:** a calm-night repeat, to separate wind from seeing in the ~3 px noise
+  floor; a 30-minute closed-loop run for the periodic error; the engagement and
+  re-acquire changes above.
+- **Just for fun:** a startup chime in the spirit of the ETX handset, through a small
+  speaker.
+
+See also [documentation/PLAN.md](documentation/PLAN.md) and
 [documentation/hardware_findings.md](documentation/hardware_findings.md).
 
 ## Prerequisites
@@ -76,8 +118,12 @@ laptop or phone on the same network as the 3B+: home Wi-Fi (also http://192.168.
 or the phone hotspot (also http://172.20.10.14/). Phones get the phone layout `/m`
 ("full page" switches back); the tube IMU's plots are at `/imu`. The Mount panel steers
 the telescope: hold ▲▼◀▶ (or the arrow keys) to move, release to stop. The Tracking
-panel holds a target in view: centre it (last moves ▶ and ▲), Calibrate (~15 s, each
-axis moves ~0.05°), then Track; nudges with the pad re-centre it, ■ stops. The Network
+panel holds a target in view: centre it, Calibrate (~15–30 s, each axis moves ~0.05°),
+then Track; while it holds, the pad moves the hold point instead of the motor; ■ stops.
+With the site in `data/site.json` on the hub it also tracks open loop on the sky
+model, re-acquires the last locked target, finds another by name (after you steer
+within a few degrees), and spiral-searches in sky coordinates. Camera settings persist
+across hub restarts. The Network
 panel moves the 3B+ between home Wi-Fi and the hotspot. There is no login: anyone on
 that network can use the page and steer the mount (the user's choice, 2026-12-04).
 
@@ -157,8 +203,8 @@ steered, and the page's Stop cancels them.
     2026-11-26 and to 12000 on 2026-11-27, see `documentation/mount_speed_limits.md`).
     The presets are the AudioStar handbox's speeds 1–8 (NG manual). For this supervised tool the
     user lifted both soft limits and chose no Sun check (2026-11-26).
-    Gotos (`POST /api/mount/goto`, mount degrees) follow the rules for scripted
-    motion instead:
+    Gotos (`POST /api/mount/goto`, mount degrees, optional per-axis approach direction)
+    follow the rules for scripted motion instead:
     - they stay within ±10° (`mount.test_motion_limit_deg`) of an anchor, the position
       where the page last steered, enforced in software and by firmware soft limits
       during the move;
@@ -168,26 +214,35 @@ steered, and the page's Stop cancels them.
 
     Scripted rates (`track_*`, used by `guide.py`) run in the same window; a held
     button overrides its axis and returns it to the rate on release; ■ ends them.
+    The position poll waits at most 0.4 s for a reply (under the firmware's 1 s
+    watchdog) and logs failures.
   - `goto.py`: `run_goto`, the backlash-consistent goto:
     - slew to a pre-point 0.5° short of the target;
-    - approach at 0.25°/s, always in + on both axes, so gear slack is taken up the
-      same way every time;
+    - approach at 0.25°/s in a set direction per axis (+ by default; the guide passes
+      the target's tracking direction), so gear slack is taken up the same way every
+      time;
     - nudge at 0.05°/s to within 0.01°.
 
     On the hardware (2026-11-30): 2° gotos in 5–7 s, ending within 0.0075° by the
     encoders (true pointing still needs the camera).
-  - `guide.py`: `Guide`, the hub's camera-based calibration and tracking (`/api/guide*`,
-    the page's Tracking panel), built on `MountJog`'s scripted rates and the hub's
-    locate. It needs no site or alignment:
-    - calibration: the target's drift with the motors stopped, then each axis (after
-      taking up its gear slack in + until the image really moves) run alone in +, give J (image px per mount degree), the plate scale, roll, and the axis
-      rates that cancel the drift; rejected if an axis barely moves the image or the
-      axes aren't roughly perpendicular; saved in `data/guide/` on the Pi;
-    - tracking: first each one-direction axis takes up its slack in its tracking
-      direction; then those rates open loop, or closed loop on the centroid (PI on the
-      pixel error through J⁻¹), each axis driven in one direction only to keep
-      backlash out (an axis with a near-zero rate may correct both ways); logs each
-      step to a CSV.
+  - `guide.py`: `Guide`, the hub's camera and sky-model targeting (`/api/guide*`, the
+    page's Tracking panel), built on `MountJog`'s scripted rates and gotos and the hub's
+    locate:
+    - sky model (when `data/site.json` exists; git-ignored): planets and catalog stars'
+      alt/az and rates; image model from the measured plate scale and the
+      calibration's image directions;
+    - calibration: drift with the motors stopped, then each axis (after a slack
+      take-up) run alone; now mainly for the image directions;
+    - tracking: closed loop on the centroid with sky-model feed-forward (PI through
+      J⁻¹), each axis in one direction and never stopped; open loop on the sky model's
+      rates; pad nudges move the hold point;
+    - lock, re-acquire and find: a lock (encoder ↔ sky, kept across restarts) predicts
+      any target's position; goto (ending in the tracking direction), sky-coordinate
+      spiral with auto-detect, closed loop;
+    - logs in `data/guide/` on the Pi (closed-loop steps, open-loop drift, rates
+      achieved against the sky, re-acquires, lock and position records).
+    Alignment on the hardware is designed but not built
+    ([alignment_design.md](documentation/alignment_design.md)).
   - The handbox path (`driver.py`) is kept for reference and diagnostics. With it, the
     handbox does its own gotos and tracking, and roboscope only corrects it. Commands
     marked *unverified* in `driver.py` still need confirming on hardware.
@@ -296,6 +351,14 @@ steered, and the page's Stop cancels them.
   tables (`src/roboscope/camera/lens_shading_ng102.json`).
 - `scripts/camera_gain_probe.py`: runs on the camera Zero (server stopped); dark frames
   per gain show the sensor's gain is analogue only up to ~12× (digital above).
+- `scripts/analyse_first_night.py`: the figures and numbers of
+  [first_night_2026-12-04.md](documentation/first_night_2026-12-04.md) from the night's
+  raw logs (matplotlib, a dev dependency).
+- `scripts/make_night_video.py`: a timelapse of the first night's recorded camera stream
+  with the interface's overlays redrawn from the logs (needs ffmpeg).
+- `scripts/imu_static_check.py`: test T0.1/M0 of the
+  [test plan](documentation/test_plan_drive_lag.md): accelerometer, gyro and
+  magnetometer noise and stability with the IMU still, with a figure.
 - `firmware/mount_controller/`: the Uno firmware that replaces the handbox. It is master
   of the NG motor bus, keeps encoder positions, and enforces safety itself (1 s
   watchdog, predictive soft limits, speed cap, calibration gate, stop and refuse on a
