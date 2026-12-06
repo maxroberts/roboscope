@@ -5,8 +5,9 @@ Summary:
     night_20261204_stream.mjpeg, 21:08–21:38 PST) and writes an MP4 timelapse with the
     telescope interface's overlays redrawn from the night's logs: crosshair, a box on
     each located fix with a 3× zoomed inset of it (top right), the closed-loop hold
-    point, and a status line (time, what was happening, tracking error). For showing
-    the night to people.
+    point, a status line (time, the software's state, tracking error), and above it a
+    plain-language caption of what is happening (`CAPTIONS`, timed from the logs). For
+    showing the night to people.
 
 Details:
     - Stream: multipart parts with X-Wall-Time (the Zero's capture wall time, within
@@ -46,6 +47,43 @@ DATA = ROOT / "data"
 PST = timezone(timedelta(hours=-8))
 SENSOR = (2592, 1944)
 FIX_WINDOW_S = 1.0
+
+# Plain-language captions for viewers: (start time PST on 2026-12-04, text), each shown
+# until the next. Times from the session log, legs.jsonl, the hub's journal and the
+# exposure scan's settings.jsonl.
+CAPTIONS = [
+    ("21:08:53", "Re-centering Saturn before the next test"),
+    ("21:10:27", "Test: driving altitude up at a fixed speed, to see how far the image moves"),
+    ("21:10:37", "Test: driving altitude down at a fixed speed"),
+    ("21:10:47", "Re-centering Saturn with small corrective moves"),
+    ("21:12:16", "Test: altitude up, faster"),
+    ("21:12:22", "Test: altitude down, faster"),
+    ("21:12:27", "Re-centering Saturn with small corrective moves"),
+    ("21:13:46", "Test: driving azimuth one way"),
+    ("21:13:56", "Test: azimuth the other way; Saturn drifts out of view"),
+    ("21:14:07", "Saturn lost: tracking keeps the last rates for 60 s, then gives up"),
+    ("21:15:14", "Mount stopped: Saturn drifts away while its position is worked out"),
+    ("21:18:26", "Re-finding Saturn: moving to where the logs predict it is (dead reckoning)"),
+    ("21:18:30", "Found at the edge; while re-centering, a sign error sends it back out"),
+    ("21:19:20", "Recovering: driving altitude down until Saturn reappears"),
+    ("21:19:32", "Saturn back: tracking again, nudging it towards the center"),
+    ("21:20:11", "A lost serial reply trips the firmware watchdog: motors stop, Saturn drifts off"),
+    ("21:21:50", "Re-finding Saturn: predicted position, then a spiral search"),
+    ("21:22:04", "Found by the spiral search; tracking restarts"),
+    ("21:22:13", "Re-centering Saturn with small corrective moves"),
+    ("21:23:17", "Exposure and gain scan: 48 camera settings while tracking holds Saturn"),
+    ("21:26:57", "Closed-loop tracking: the camera holds Saturn still while the sky turns"),
+]
+
+
+def caption_at(t: float) -> str:
+    """The caption in force at wall time t ('' before the first)."""
+    out = ""
+    for hhmmss, text in CAPTIONS:
+        start = datetime.strptime("2026-12-04 " + hhmmss, "%Y-%m-%d %H:%M:%S").replace(tzinfo=PST)
+        if start.timestamp() <= t:
+            out = text
+    return out
 
 
 def read_stream(path: Path):
@@ -135,7 +173,8 @@ def nearest(seq, t, window):
     return best
 
 
-def render(jpeg: bytes, t: float, fix, label: str, speedup: float, font) -> Image.Image:
+def render(jpeg: bytes, t: float, fix, label: str, speedup: float, font,
+           caption: str = "") -> Image.Image:
     img = Image.open(io.BytesIO(jpeg)).convert("RGB").rotate(180)
     w, h = img.size
     if w < 960:                                     # upscale small previews for video
@@ -174,6 +213,9 @@ def render(jpeg: bytes, t: float, fix, label: str, speedup: float, font) -> Imag
     text = f"{stamp} PST  ×{speedup:g}   {label}" + ("   " + status[0] if status else "")
     d.rectangle([0, h - 30, w, h], fill=(0, 0, 0))
     d.text((10, h - 26), text, fill=(255, 255, 255), font=font)
+    if caption:                                     # the plain-language line above it
+        d.rectangle([0, h - 62, w, h - 30], fill=(20, 20, 20))
+        d.text((10, h - 57), caption, fill=(255, 215, 120), font=font)
     d.text((10, 8), "roboscope · first night · Saturn · 4 Dec 2026", fill=(255, 255, 255), font=font)
     return img
 
@@ -203,7 +245,8 @@ def main(argv=None):
             fix = nearest(fixes, frames[i][0], FIX_WINDOW_S)
             past = [e for e in events if e[0] <= t]
             label = past[-1][1] if past else ""
-            render(frames[i][1], t, fix, label, a.speedup, font).save(f"{tmp}/f{k:06d}.jpg", quality=92)
+            render(frames[i][1], t, fix, label, a.speedup, font,
+                   caption_at(t)).save(f"{tmp}/f{k:06d}.jpg", quality=92)
             k += 1
             t += dt_out
         subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-framerate", str(a.fps),
